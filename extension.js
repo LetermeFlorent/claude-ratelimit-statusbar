@@ -172,8 +172,8 @@ function setStatus(src, next) {
   const key = apiStatus.state + '|' + src + '|' + when;
   if (key === lastKey) return;
   lastKey = key;
-  let icon = '$(sync)', color, tip = 'API: initialisation';
-  if (apiStatus.state === 'ok') { icon = ''; tip = 'API OK'; }
+  let icon = '$(sync)', color = '#2ea043', tip = 'API: initialisation';
+  if (apiStatus.state === 'ok') { icon = '$(sync)'; tip = 'API OK'; }
   else if (apiStatus.state === 'cooldown') { icon = '$(clock)'; color = '#e59b45'; tip = 'API 429 (limite atteinte)'; }
   else if (apiStatus.state === 'nocreds') { icon = '$(warning)'; color = '#e59b45'; tip = 'Pas de credentials Claude'; }
   else if (apiStatus.state === 'http') { icon = '$(error)'; color = '#f14c4c'; tip = 'API HTTP ' + apiStatus.code; }
@@ -185,15 +185,12 @@ function setStatus(src, next) {
   md.appendMarkdown('Prochaine actualisation vers ' + when + '\n\n');
   md.appendMarkdown('[$(sync) Forcer l\'actualisation](command:claudeRate.refresh)');
   it.r5.tooltip = md;
-  it.r5.command = 'claudeRate.refresh';
   it.r7.tooltip = md;
-  it.r7.command = 'claudeRate.refresh';
-  if (apiStatus.state === 'ok') { it.st.hide(); return; }
-  it.st.text = icon;
-  it.st.color = color;
-  it.st.tooltip = md;
-  it.st.command = 'claudeRate.refresh';
-  it.st.show();
+  it.ct.text = icon + ' Claude';
+  it.ct.color = color;
+  it.ct.tooltip = md;
+  it.ct.command = 'claudeRate.refresh';
+  it.ct.show();
 }
 
 function render() {
@@ -238,7 +235,7 @@ function activate(context) {
     context.subscriptions.push(s);
     return s;
   };
-  it.st = mk(107);
+  it.ct = mk(109);
   it.r5 = mk(106); it.r7 = mk(104);
   JITTER = Math.floor(Math.random() * 25000);
   context.subscriptions.push(vscode.commands.registerCommand('claudeRate.refresh', function () { cooldownUntil = 0; lastFetch = 0; failStreak = 0; maybeFetch(true); render(); }));
