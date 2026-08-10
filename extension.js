@@ -161,10 +161,10 @@ function seg(item, text, color) {
   item.show();
 }
 
-function drawLine(barItem, txtItem, label, data, w, stale, errColor) {
-  const val = (data.pct + '% ' + (data.reset || '')).replace(/\s+$/, '');
+function drawLine(lbl, barItem, valItem, label, data, w, stale, errColor) {
+  seg(lbl, label, undefined);
   seg(barItem, bar(data.pct, w), errColor || (stale ? GRAY : colorFor(data.pct)));
-  seg(txtItem, label + ' ' + val, undefined);
+  seg(valItem, (data.pct + '% ' + (data.reset || '')).replace(/\s+$/, ''), undefined);
 }
 
 function setStatus(src, next) {
@@ -185,14 +185,18 @@ function setStatus(src, next) {
   md.appendMarkdown(srcLabel + '\n\n');
   md.appendMarkdown('Prochaine actualisation vers ' + when + '\n\n');
   md.appendMarkdown('[$(sync) Forcer l\'actualisation](command:claudeRate.refresh)');
-  it.r5b.tooltip = md;
-  it.r5b.command = 'claudeRate.refresh';
-  it.r5t.tooltip = md;
-  it.r5t.command = 'claudeRate.refresh';
-  it.r7b.tooltip = md;
-  it.r7b.command = 'claudeRate.refresh';
-  it.r7t.tooltip = md;
-  it.r7t.command = 'claudeRate.refresh';
+  it.l5.tooltip = md;
+  it.l5.command = 'claudeRate.refresh';
+  it.b5.tooltip = md;
+  it.b5.command = 'claudeRate.refresh';
+  it.v5.tooltip = md;
+  it.v5.command = 'claudeRate.refresh';
+  it.l7.tooltip = md;
+  it.l7.command = 'claudeRate.refresh';
+  it.b7.tooltip = md;
+  it.b7.command = 'claudeRate.refresh';
+  it.v7.tooltip = md;
+  it.v7.command = 'claudeRate.refresh';
   if (apiStatus.state === 'ok') { it.st.hide(); return; }
   it.st.text = icon;
   it.st.color = color;
@@ -230,11 +234,11 @@ function render() {
   const five = snap && snap.five;
   const seven = snap && snap.seven;
 
-  if (five) drawLine(it.r5b, it.r5t, '5h', five, w, stale, errColor);
-  else { it.r5b.hide(); it.r5t.hide(); }
+  if (five) drawLine(it.l5, it.b5, it.v5, '5h', five, w, stale, errColor);
+  else { it.l5.hide(); it.b5.hide(); it.v5.hide(); }
 
-  if (seven) drawLine(it.r7b, it.r7t, '7d', seven, w, stale, errColor);
-  else { it.r7b.hide(); it.r7t.hide(); }
+  if (seven) drawLine(it.l7, it.b7, it.v7, '7d', seven, w, stale, errColor);
+  else { it.l7.hide(); it.b7.hide(); it.v7.hide(); }
 }
 
 function activate(context) {
@@ -244,8 +248,8 @@ function activate(context) {
     return s;
   };
   it.st = mk(107);
-  it.r5b = mk(105); it.r5t = mk(106);
-  it.r7b = mk(103); it.r7t = mk(104);
+  it.l5 = mk(106); it.b5 = mk(105); it.v5 = mk(104);
+  it.l7 = mk(103); it.b7 = mk(102); it.v7 = mk(101);
   JITTER = Math.floor(Math.random() * 25000);
   context.subscriptions.push(vscode.commands.registerCommand('claudeRate.refresh', function () { cooldownUntil = 0; lastFetch = 0; failStreak = 0; maybeFetch(true); render(); }));
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(function (e) {
