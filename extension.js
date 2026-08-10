@@ -171,8 +171,6 @@ function setStatus(src, next) {
   const srcLabel = src === 'api' ? 'source: API' : (src === 'cache' ? 'source: cache CLI' : 'aucune source');
   const when = (next > Date.now() + 2000) ? new Date(next).toLocaleTimeString() : 'imminent';
   const key = apiStatus.state + '|' + src + '|' + when;
-  if (key === lastKey) return;
-  lastKey = key;
   let icon = '$(sync)', color, tip = 'API: initialisation';
   if (apiStatus.state === 'ok') { icon = ''; tip = 'API OK'; }
   else if (apiStatus.state === 'cooldown') { icon = '$(clock)'; color = '#e59b45'; tip = 'API 429 (limite atteinte)'; }
@@ -197,6 +195,8 @@ function setStatus(src, next) {
   it.b7.command = 'claudeRate.refresh';
   it.v7.tooltip = md;
   it.v7.command = 'claudeRate.refresh';
+  if (key === lastKey) return;
+  lastKey = key;
   if (apiStatus.state === 'ok') { it.st.hide(); return; }
   it.st.text = icon;
   it.st.color = color;
