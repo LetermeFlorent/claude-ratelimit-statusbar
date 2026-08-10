@@ -161,10 +161,9 @@ function seg(item, text, color) {
   item.show();
 }
 
-function drawLine(lbl, barItem, valItem, label, data, w, stale, errColor) {
-  seg(lbl, label, undefined);
-  seg(barItem, bar(data.pct, w), errColor || (stale ? GRAY : colorFor(data.pct)));
-  seg(valItem, (data.pct + '% ' + (data.reset || '')).replace(/\s+$/, ''), undefined);
+function drawLine(item, label, data, w, stale, errColor) {
+  const val = (data.pct + '% ' + (data.reset || '')).replace(/\s+$/, '');
+  seg(item, label + ' ' + bar(data.pct, w) + ' ' + val, errColor || (stale ? GRAY : colorFor(data.pct)));
 }
 
 function setStatus(src, next) {
@@ -185,10 +184,6 @@ function setStatus(src, next) {
   md.appendMarkdown(srcLabel + '\n\n');
   md.appendMarkdown('Prochaine actualisation vers ' + when + '\n\n');
   md.appendMarkdown('[$(sync) Forcer l\'actualisation](command:claudeRate.refresh)');
-  it.b5.tooltip = md;
-  it.b5.command = 'claudeRate.refresh';
-  it.b7.tooltip = md;
-  it.b7.command = 'claudeRate.refresh';
   if (apiStatus.state === 'ok') { it.st.hide(); return; }
   it.st.text = icon;
   it.st.color = color;
@@ -226,11 +221,11 @@ function render() {
   const five = snap && snap.five;
   const seven = snap && snap.seven;
 
-  if (five) drawLine(it.l5, it.b5, it.v5, '5h', five, w, stale, errColor);
-  else { it.l5.hide(); it.b5.hide(); it.v5.hide(); }
+  if (five) drawLine(it.r5, '5h', five, w, stale, errColor);
+  else it.r5.hide();
 
-  if (seven) drawLine(it.l7, it.b7, it.v7, '7d', seven, w, stale, errColor);
-  else { it.l7.hide(); it.b7.hide(); it.v7.hide(); }
+  if (seven) drawLine(it.r7, '7d', seven, w, stale, errColor);
+  else it.r7.hide();
 }
 
 function activate(context) {
@@ -240,8 +235,7 @@ function activate(context) {
     return s;
   };
   it.st = mk(107);
-  it.l5 = mk(106); it.b5 = mk(105); it.v5 = mk(104);
-  it.l7 = mk(103); it.b7 = mk(102); it.v7 = mk(101);
+  it.r5 = mk(106); it.r7 = mk(104);
   JITTER = Math.floor(Math.random() * 25000);
   context.subscriptions.push(vscode.commands.registerCommand('claudeRate.refresh', function () { cooldownUntil = 0; lastFetch = 0; failStreak = 0; maybeFetch(true); render(); }));
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(function (e) {
