@@ -197,8 +197,7 @@ function render() {
   const staleMs = Math.max(10, Number(cfg().get('staleSeconds')) || 300) * 1000;
 
   const iv = Math.max(30, Number(cfg().get('apiIntervalSeconds')) || 180) * 1000;
-  const focused = !vscode.window.state || vscode.window.state.focused;
-  const wanted = (focused ? iv : iv * 3) + JITTER;
+  const wanted = iv + JITTER;
 
   if (cfg().get('apiFallback') !== false) {
     if (!apiSnap || Date.now() - apiSnap.ts > wanted) maybeFetch();
@@ -239,6 +238,7 @@ function activate(context) {
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(function (e) {
     if (e.affectsConfiguration('claudeRate')) { scheduled(); render(); }
   }));
+  context.subscriptions.push(vscode.window.onDidChangeWindowState(function () { render(); }));
   context.subscriptions.push({ dispose: function () { clearInterval(timer); } });
   render();
   scheduled();
