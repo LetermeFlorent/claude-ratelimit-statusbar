@@ -161,9 +161,10 @@ function seg(item, text, color) {
   item.show();
 }
 
-function drawLine(item, label, data, w, stale, errColor) {
+function drawLine(barItem, txtItem, label, data, w, stale, errColor) {
   const val = (data.pct + '% ' + (data.reset || '')).replace(/\s+$/, '');
-  seg(item, label + ' ' + bar(data.pct, w) + ' ' + val, errColor || (stale ? GRAY : colorFor(data.pct)));
+  seg(barItem, bar(data.pct, w), errColor || (stale ? GRAY : colorFor(data.pct)));
+  seg(txtItem, label + ' ' + val, undefined);
 }
 
 function setStatus(src, next) {
@@ -172,8 +173,8 @@ function setStatus(src, next) {
   const key = apiStatus.state + '|' + src + '|' + when;
   if (key === lastKey) return;
   lastKey = key;
-  let icon = '$(sync)', color = '#2ea043', tip = 'API: initialisation';
-  if (apiStatus.state === 'ok') { icon = '$(sync)'; tip = 'API OK'; }
+  let icon = '$(sync)', color, tip = 'API: initialisation';
+  if (apiStatus.state === 'ok') { icon = ''; tip = 'API OK'; }
   else if (apiStatus.state === 'cooldown') { icon = '$(clock)'; color = '#e59b45'; tip = 'API 429 (limite atteinte)'; }
   else if (apiStatus.state === 'nocreds') { icon = '$(warning)'; color = '#e59b45'; tip = 'Pas de credentials Claude'; }
   else if (apiStatus.state === 'http') { icon = '$(error)'; color = '#f14c4c'; tip = 'API HTTP ' + apiStatus.code; }
@@ -184,13 +185,20 @@ function setStatus(src, next) {
   md.appendMarkdown(srcLabel + '\n\n');
   md.appendMarkdown('Prochaine actualisation vers ' + when + '\n\n');
   md.appendMarkdown('[$(sync) Forcer l\'actualisation](command:claudeRate.refresh)');
-  it.r5.tooltip = md;
-  it.r7.tooltip = md;
-  it.ct.text = icon + ' Claude';
-  it.ct.color = color;
-  it.ct.tooltip = md;
-  it.ct.command = 'claudeRate.refresh';
-  it.ct.show();
+  it.r5b.tooltip = md;
+  it.r5b.command = 'claudeRate.refresh';
+  it.r5t.tooltip = md;
+  it.r5t.command = 'claudeRate.refresh';
+  it.r7b.tooltip = md;
+  it.r7b.command = 'claudeRate.refresh';
+  it.r7t.tooltip = md;
+  it.r7t.command = 'claudeRate.refresh';
+  if (apiStatus.state === 'ok') { it.st.hide(); return; }
+  it.st.text = icon;
+  it.st.color = color;
+  it.st.tooltip = md;
+  it.st.command = 'claudeRate.refresh';
+  it.st.show();
 }
 
 function render() {
@@ -222,11 +230,11 @@ function render() {
   const five = snap && snap.five;
   const seven = snap && snap.seven;
 
-  if (five) drawLine(it.r5, '5h', five, w, stale, errColor);
-  else it.r5.hide();
+  if (five) drawLine(it.r5b, it.r5t, '5h', five, w, stale, errColor);
+  else { it.r5b.hide(); it.r5t.hide(); }
 
-  if (seven) drawLine(it.r7, '7d', seven, w, stale, errColor);
-  else it.r7.hide();
+  if (seven) drawLine(it.r7b, it.r7t, '7d', seven, w, stale, errColor);
+  else { it.r7b.hide(); it.r7t.hide(); }
 }
 
 function activate(context) {
@@ -235,8 +243,9 @@ function activate(context) {
     context.subscriptions.push(s);
     return s;
   };
-  it.ct = mk(109);
-  it.r5 = mk(106); it.r7 = mk(104);
+  it.st = mk(107);
+  it.r5b = mk(105); it.r5t = mk(106);
+  it.r7b = mk(103); it.r7t = mk(104);
   JITTER = Math.floor(Math.random() * 25000);
   context.subscriptions.push(vscode.commands.registerCommand('claudeRate.refresh', function () { cooldownUntil = 0; lastFetch = 0; failStreak = 0; maybeFetch(true); render(); }));
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(function (e) {
