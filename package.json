@@ -1,9 +1,9 @@
 {
   "name": "claude-ratelimit-statusbar",
   "displayName": "Claude Rate Limit Status Bar",
-  "description": "Affiche les limites d'usage Claude (fenetres 5h et 7 jours) avec une vraie barre de progression coloree dans la status bar. Source API /usage fiable + repli cache CLI.",
+  "description": "Unofficial status bar display of your Claude usage limits (5-hour and 7-day windows) as real coloured progress bars, with time left before each reset.",
   "version": "0.2.13",
-  "publisher": "letermeflorent",
+  "publisher": "dreyka-oas",
   "license": "MIT",
   "icon": "icon.png",
   "repository": { "type": "git", "url": "https://github.com/LetermeFlorent/claude-ratelimit-statusbar.git" },
