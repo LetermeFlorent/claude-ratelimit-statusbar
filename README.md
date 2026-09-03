@@ -1,7 +1,7 @@
-# Claude Rate Limit Status Bar
+# Claude Code Rate Limit Status Bar
 
-[![Version](https://img.shields.io/visual-studio-marketplace/v/letermeflorent.claude-ratelimit-statusbar?label=marketplace)](https://marketplace.visualstudio.com/items?itemName=letermeflorent.claude-ratelimit-statusbar)
-[![Installs](https://img.shields.io/visual-studio-marketplace/i/letermeflorent.claude-ratelimit-statusbar)](https://marketplace.visualstudio.com/items?itemName=letermeflorent.claude-ratelimit-statusbar)
+[![Version](https://img.shields.io/visual-studio-marketplace/v/letermeflorent.claude-rate-limit-statusbar?label=marketplace)](https://marketplace.visualstudio.com/items?itemName=letermeflorent.claude-rate-limit-statusbar)
+[![Installs](https://img.shields.io/visual-studio-marketplace/i/letermeflorent.claude-rate-limit-statusbar)](https://marketplace.visualstudio.com/items?itemName=letermeflorent.claude-rate-limit-statusbar)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **Know how much Claude you have left before you hit the wall.** Your 5-hour and 7-day usage windows, as real coloured progress bars in the VS Code status bar, with the countdown to each reset.
