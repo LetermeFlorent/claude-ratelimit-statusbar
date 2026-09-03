@@ -10,6 +10,8 @@
 
 ---
 
+![The 5-hour and 7-day usage windows in the VS Code status bar](https://raw.githubusercontent.com/LetermeFlorent/claude-ratelimit-statusbar/main/media/statusbar.png)
+
 ## The problem
 
 Claude's limits are two rolling windows, and you only find out you have exhausted one when a request gets refused — usually in the middle of something. The CLI statusline can show a number, but only inside the terminal, only while Claude Code is in the foreground, and never in the editor where you actually work.
