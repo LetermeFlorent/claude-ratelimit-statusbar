@@ -26,6 +26,37 @@ function readJson(p) {
   catch (_) { return null; }
 }
 
+// Sur macOS, Claude Code range ses jetons dans le trousseau plutot que dans
+// .credentials.json, qui peut donc etre absent alors que la session est valide.
+const KEYCHAIN_SERVICES = ['Claude Code-credentials', 'Claude Code'];
+
+function readKeychain() {
+  if (os.platform() !== 'darwin') return Promise.resolve(null);
+  return new Promise(function (resolve) {
+    let i = 0;
+    const next = function () {
+      if (i >= KEYCHAIN_SERVICES.length) { resolve(null); return; }
+      const service = KEYCHAIN_SERVICES[i++];
+      cp.execFile('security', ['find-generic-password', '-w', '-s', service],
+        { encoding: 'utf8', timeout: 5000 },
+        function (err, stdout) {
+          if (!err) {
+            try {
+              const j = JSON.parse(String(stdout).trim());
+              if (j && j.claudeAiOauth) { resolve(j); return; }
+            } catch (_) { /* entree presente mais illisible, on tente la suivante */ }
+          }
+          next();
+        });
+    };
+    next();
+  });
+}
+
+async function readCredentials() {
+  return readJson(CRED) || await readKeychain();
+}
+
 function colorFor(pct) {
   const p = Number(pct) || 0;
   if (p >= 90) return '#f14c4c';
@@ -68,7 +99,7 @@ async function refreshToken(refresh) {
 
 async function getToken() {
   if (mem.accessToken && Date.now() < mem.expiresAt - 60000) return mem.accessToken;
-  const j = readJson(CRED);
+  const j = await readCredentials();
   const o = j && j.claudeAiOauth;
   if (!o || !o.accessToken) return null;
   if (Date.now() < o.expiresAt - 60000) { mem.accessToken = o.accessToken; mem.expiresAt = o.expiresAt; return o.accessToken; }

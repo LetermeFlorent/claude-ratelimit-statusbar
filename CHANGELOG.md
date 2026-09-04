@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1 - 2026-09-04
+
+- Fixed: on macOS the extension found no credentials at all, since Claude Code keeps its tokens in the keychain rather than in `~/.claude/.credentials.json`. The file is still read first, and the keychain is queried only when it is missing. Not validated on real Apple hardware.
+
 ## 0.4.0 - 2026-09-04
 
 - Added: `jitterMinSeconds` and `jitterMaxSeconds` to control the random spread added to each cycle. Set both to 0 to remove it.
