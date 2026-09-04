@@ -1,20 +1,14 @@
 # Claude Code Rate Limit Status Bar
 
-[![Version](https://img.shields.io/visual-studio-marketplace/v/letermeflorent.claude-rate-limit-statusbar?label=marketplace)](https://marketplace.visualstudio.com/items?itemName=letermeflorent.claude-rate-limit-statusbar)
-[![Installs](https://img.shields.io/visual-studio-marketplace/i/letermeflorent.claude-rate-limit-statusbar)](https://marketplace.visualstudio.com/items?itemName=letermeflorent.claude-rate-limit-statusbar)
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+Know how much Claude you have left before you hit the wall. Your 5-hour and 7-day usage windows, as real coloured progress bars in the VS Code status bar, with the countdown to each reset.
 
-**Know how much Claude you have left before you hit the wall.** Your 5-hour and 7-day usage windows, as real coloured progress bars in the VS Code status bar, with the countdown to each reset.
-
-> **Unofficial extension.** Not affiliated with, endorsed by, or supported by Anthropic. "Claude" is a trademark of Anthropic, PBC.
-
----
+> Unofficial extension. Not affiliated with, endorsed by, or supported by Anthropic. "Claude" is a trademark of Anthropic, PBC.
 
 ![The 5-hour and 7-day usage windows in the VS Code status bar](https://raw.githubusercontent.com/LetermeFlorent/claude-ratelimit-statusbar/main/media/statusbar.png)
 
 ## The problem
 
-Claude's limits are two rolling windows, and you only find out you have exhausted one when a request gets refused — usually in the middle of something. The CLI statusline can show a number, but only inside the terminal, only while Claude Code is in the foreground, and never in the editor where you actually work.
+Claude's limits are two rolling windows, and you only find out you have exhausted one when a request gets refused, usually in the middle of something. The CLI statusline can show a number, but only inside the terminal, only while Claude Code is in the foreground, and never in the editor where you actually work.
 
 ## What you get
 
@@ -26,10 +20,7 @@ Two lines, always visible, updating on their own:
 
 For each window: the share consumed, a bar that fills as you burn it, and how long until it resets.
 
-- **Real progress bars**, drawn with an embedded icon font — not ASCII blocks that break with your font settings
-- **Colour-coded per line** so a glance is enough: green below 50 %, yellow below 75 %, orange below 90 %, red at 90 % and above
-- **Greyed out when stale**, so you never read a stale number as a fresh one
-- **Hover** for the data source and the next refresh time; **click anywhere on the line** to force a refresh right now
+Bars are drawn with an embedded icon font, so they hold their shape whatever your font settings do to ASCII blocks. Each line carries its own colour, which is enough to read at a glance: green below 50 %, yellow below 75 %, orange below 90 %, red at 90 % and above. Data older than `staleSeconds` turns grey, so a stale number never passes for a fresh one. Hovering shows the data source and the next refresh time, and clicking anywhere on a line forces a refresh.
 
 ## Where the numbers come from
 
@@ -38,14 +29,14 @@ The primary source is the OAuth usage endpoint `https://api.anthropic.com/api/oa
 Calls are deliberately sparse, because rate-limiting your rate-limit display would be absurd:
 
 - at most one call per 55 s, and no more often than `apiIntervalSeconds` (default 3 min)
-- results are shared **between VS Code windows** through a cache file in your temp directory, with a lock so ten open windows still make one call
-- HTTP 429 triggers exponential backoff — 60 s doubling up to 10 min, with jitter so windows do not retry in lockstep
+- results are shared between VS Code windows through a cache file in your temp directory, with a lock so ten open windows still make one call
+- HTTP 429 triggers exponential backoff, 60 s doubling up to 10 min, with jitter so windows do not retry in lockstep
 
-**Fallback.** If the endpoint is unreachable, the extension reads the CLI statusline cache at `%TEMP%\cs-rate-cache.json` instead, and the tooltip tells you it did.
+If the endpoint is unreachable, the extension falls back to the CLI statusline cache at `%TEMP%\cs-rate-cache.json`, and the tooltip tells you it did.
 
 ## Privacy
 
-The credentials file is read locally, and the token is sent **only** to `api.anthropic.com` and `console.anthropic.com` — exactly the endpoints Claude Code itself talks to. Nothing is transmitted anywhere else. No telemetry, no analytics, no third parties.
+The credentials file is read locally, and the token is sent only to `api.anthropic.com` and `console.anthropic.com`, exactly the endpoints Claude Code itself talks to. Nothing is transmitted anywhere else. No telemetry, no analytics, no third parties.
 
 Want zero network access? Set `claudeRate.apiFallback` to `false` and the extension runs on the CLI cache alone.
 
@@ -53,13 +44,16 @@ Want zero network access? Set `claudeRate.apiFallback` to `false` and the extens
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `claudeRate.apiIntervalSeconds` | `180` | Minimum delay between two usage API calls. Higher means less risk of 429 |
+| `claudeRate.apiIntervalSeconds` | `180` | Delay between two cycles, in seconds (minimum 30). Higher means less risk of 429 |
+| `claudeRate.jitterMinSeconds` | `0` | Lower bound of the random delay added to each cycle |
+| `claudeRate.jitterMaxSeconds` | `25` | Upper bound of that random delay. Both at 0 removes it entirely |
+| `claudeRate.idleMultiplier` | `3` | Interval multiplier while the window has no focus. 1 keeps one cadence everywhere |
 | `claudeRate.staleSeconds` | `300` | Age past which the bars are greyed out, in seconds |
-| `claudeRate.barWidth` | `8` | Bar width, in cells (clamped to 4–20) |
+| `claudeRate.barWidth` | `8` | Bar width, in cells (clamped to 4-20) |
 | `claudeRate.apiFallback` | `true` | Query the usage API as the primary source. `false` means CLI cache only |
 | `claudeRate.cachePath` | `""` | Path to `cs-rate-cache.json` (empty means `%TEMP%`) |
 
-The display follows a single randomized loop (`apiIntervalSeconds` + 0–25 s re-rolled every cycle): sync, then render. No redraws happen in between, and refocusing the window re-renders from the cache.
+Everything hangs off a single randomized loop: sync, then render, every `apiIntervalSeconds` plus a delay re-rolled between `jitterMinSeconds` and `jitterMaxSeconds`. Nothing is drawn between two cycles, and a cycle that finds the same values as the previous one draws nothing at all. Regaining focus runs a cycle, which hits the network only if the data is stale.
 
 ## Commands
 
@@ -69,13 +63,13 @@ The display follows a single randomized loop (`apiIntervalSeconds` + 0–25 s re
 
 ## Troubleshooting
 
-**The bars render as empty boxes.** Restart VS Code — the icon font is loaded at startup, and a freshly installed extension does not get it until then.
+If the bars render as empty boxes, restart VS Code. The icon font is loaded at startup, and a freshly installed extension does not get it until then.
 
-**A warning triangle instead of bars.** No usable credentials were found at `~/.claude/.credentials.json`. Sign in with Claude Code once and it appears.
+A warning triangle instead of bars means no usable credentials were found at `~/.claude/.credentials.json`. Sign in with Claude Code once and it appears.
 
-**A clock icon.** You hit HTTP 429 and the extension is backing off. The tooltip shows when it will try again; clicking retries immediately, which is usually not what you want.
+A clock icon means you hit HTTP 429 and the extension is backing off. The tooltip shows when it will try again; clicking retries immediately, which is usually not what you want.
 
-**Nothing updates while VS Code is in the background.** It should — refreshes are not paused, and window focus changes trigger a re-render. If the numbers look frozen, hover to check the source and the next refresh time.
+If the numbers look frozen while VS Code sits in the background, that is the `idleMultiplier` at work: cycles are spaced out, not stopped. Set it to 1 for a single cadence, or hover to check the source and the next refresh time.
 
 ## License
 

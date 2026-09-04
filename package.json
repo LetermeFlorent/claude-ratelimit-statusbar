@@ -2,7 +2,7 @@
 	"name": "claude-rate-limit-statusbar",
 	"displayName": "Claude Code Rate Limit Status Bar",
 	"description": "Unofficial status bar display of your Claude usage limits (5-hour and 7-day windows) as real coloured progress bars, with time left before each reset.",
-  "version": "0.3.0",
+  "version": "0.4.0",
 	"publisher": "letermeflorent",
 	"license": "MIT",
 	"icon": "icon.png",
@@ -63,7 +63,22 @@
 				"claudeRate.apiIntervalSeconds": {
 					"type": "number",
 					"default": 180,
-					"description": "Intervalle minimum entre deux appels API usage (secondes). Plus grand = moins de risque de 429."
+					"description": "Intervalle entre deux cycles d'actualisation (secondes, minimum 30). Plus grand = moins de risque de 429."
+				},
+				"claudeRate.jitterMinSeconds": {
+					"type": "number",
+					"default": 0,
+					"description": "Delai aleatoire minimum ajoute a l'intervalle (secondes). Evite que plusieurs fenetres appellent l'API en meme temps."
+				},
+				"claudeRate.jitterMaxSeconds": {
+					"type": "number",
+					"default": 25,
+					"description": "Delai aleatoire maximum ajoute a l'intervalle (secondes). Mettre min et max a 0 supprime le decalage."
+				},
+				"claudeRate.idleMultiplier": {
+					"type": "number",
+					"default": 3,
+					"description": "Facteur applique a l'intervalle quand la fenetre n'a pas le focus. 1 = meme cadence qu'au premier plan."
 				},
 				"claudeRate.staleSeconds": {
 					"type": "number",

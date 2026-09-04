@@ -67,11 +67,11 @@ async function refreshToken(refresh) {
 }
 
 async function getToken() {
+  if (mem.accessToken && Date.now() < mem.expiresAt - 60000) return mem.accessToken;
   const j = readJson(CRED);
   const o = j && j.claudeAiOauth;
   if (!o || !o.accessToken) return null;
   if (Date.now() < o.expiresAt - 60000) { mem.accessToken = o.accessToken; mem.expiresAt = o.expiresAt; return o.accessToken; }
-  if (mem.accessToken && Date.now() < mem.expiresAt - 60000) return mem.accessToken;
   if (o.refreshToken) {
     try { const nt = await refreshToken(o.refreshToken); mem.accessToken = nt.accessToken; mem.expiresAt = nt.expiresAt; return nt.accessToken; }
     catch (_) { return null; }
@@ -83,10 +83,13 @@ function curlGet(url, headers) {
   const args = ['-s', '-w', '\n__H:%{http_code}'];
   for (const k in headers) { args.push('-H', k + ': ' + headers[k]); }
   args.push(url);
-  const p = cp.spawnSync('curl', args, { encoding: 'utf8', timeout: 8000 });
-  const out = p.stdout || '';
-  const i = out.lastIndexOf('__H:');
-  return { status: i >= 0 ? parseInt(out.slice(i + 4), 10) : 0, body: i >= 0 ? out.slice(0, i) : out };
+  return new Promise(function (resolve) {
+    cp.execFile('curl', args, { encoding: 'utf8', timeout: 8000 }, function (_e, stdout) {
+      const out = stdout || '';
+      const i = out.lastIndexOf('__H:');
+      resolve({ status: i >= 0 ? parseInt(out.slice(i + 4), 10) : 0, body: i >= 0 ? out.slice(0, i) : out });
+    });
+  });
 }
 
 async function callUsage(token) {
@@ -140,15 +143,25 @@ async function maybeFetch(force) {
 }
 
 const it = {};
-let timer, lastKey = '';
+let timer, lastKey = '', lastDrawKey = '';
 
 function baseIntervalMs() {
   return Math.max(30, Number(cfg().get('apiIntervalSeconds')) || 180) * 1000;
 }
 
+function jitterMs() {
+  const a = Math.max(0, Number(cfg().get('jitterMinSeconds')) || 0);
+  const b = Math.max(0, Number(cfg().get('jitterMaxSeconds')) || 0);
+  const lo = Math.min(a, b), hi = Math.max(a, b);
+  return Math.floor((lo + Math.random() * (hi - lo)) * 1000);
+}
+
 function scheduleNext() {
   clearTimeout(timer);
-  timer = setTimeout(fire, baseIntervalMs() + Math.floor(Math.random() * 25000));
+  // Fenetre en arriere-plan : on espace sans couper, Claude Code consomme aussi hors focus.
+  const idle = vscode.window.state && vscode.window.state.focused === false;
+  const mult = idle ? Math.max(1, Number(cfg().get('idleMultiplier')) || 1) : 1;
+  timer = setTimeout(fire, baseIntervalMs() * mult + jitterMs());
 }
 
 function maybeFetchIfStale() {
@@ -188,9 +201,11 @@ function drawLine(lbl, barItem, valItem, label, data, w, stale, errColor) {
 }
 
 function setStatus(src, next) {
-  const srcLabel = src === 'api' ? 'source: API' : (src === 'cache' ? 'source: cache CLI' : 'aucune source');
   const when = (next > Date.now() + 2000) ? new Date(next).toLocaleTimeString() : 'imminent';
-  const key = apiStatus.state + '|' + src + '|' + when;
+  const key = apiStatus.state + '|' + apiStatus.code + '|' + apiStatus.msg + '|' + src + '|' + when;
+  if (key === lastKey) return;
+  lastKey = key;
+  const srcLabel = src === 'api' ? 'source: API' : (src === 'cache' ? 'source: cache CLI' : 'aucune source');
   let icon = '$(sync)', color, tip = 'API: initialisation';
   if (apiStatus.state === 'ok') { icon = ''; tip = 'API OK'; }
   else if (apiStatus.state === 'cooldown') { icon = '$(clock)'; color = '#e59b45'; tip = 'API 429 (limite atteinte)'; }
@@ -215,8 +230,6 @@ function setStatus(src, next) {
   it.b7.command = 'claudeRate.refresh';
   it.v7.tooltip = md;
   it.v7.command = 'claudeRate.refresh';
-  if (key === lastKey) return;
-  lastKey = key;
   if (apiStatus.state === 'ok') { it.st.hide(); return; }
   it.st.text = icon;
   it.st.color = color;
@@ -247,6 +260,11 @@ function render() {
   const five = snap && snap.five;
   const seven = snap && snap.seven;
 
+  const sig = function (x) { return x ? x.pct + ',' + (x.reset || '') : ''; };
+  const key = w + '|' + (stale ? 1 : 0) + '|' + (errColor || '') + '|' + sig(five) + '|' + sig(seven);
+  if (key === lastDrawKey) return;
+  lastDrawKey = key;
+
   if (five) drawLine(it.l5, it.b5, it.v5, '5h', five, w, stale, errColor);
   else { it.l5.hide(); it.b5.hide(); it.v5.hide(); }
 
@@ -268,7 +286,7 @@ function activate(context) {
     if (e.affectsConfiguration('claudeRate')) { render(); scheduleNext(); }
   }));
   context.subscriptions.push(vscode.window.onDidChangeWindowState(function (e) {
-    if (e.window.active) { maybeFetchIfStale(); render(); }
+    if (e.focused) fire();
   }));
   context.subscriptions.push({ dispose: function () { clearTimeout(timer); } });
   fire();
