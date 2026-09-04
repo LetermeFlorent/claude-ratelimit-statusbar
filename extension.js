@@ -225,48 +225,53 @@ function seg(item, text, color) {
   item.show();
 }
 
-function drawLine(lbl, barItem, valItem, label, data, w, stale, errColor) {
-  seg(lbl, label, undefined);
-  seg(barItem, bar(data.pct, w), errColor || (stale ? GRAY : colorFor(data.pct)));
-  seg(valItem, (data.pct + '% ' + (data.reset || '')).replace(/\s+$/, ''), undefined);
+// U+2007 FIGURE SPACE a la chasse d'un chiffre : sans lui, passer de "9%" a
+// "100%" ou perdre le compte a rebours elargit l'item et decale tout ce qui
+// suit dans la barre d'etat.
+const PAD = ' ';
+
+function padTo(text, width) {
+  const s = String(text);
+  return s.length >= width ? s : s + PAD.repeat(width - s.length);
 }
 
+function drawLine(lbl, barItem, valItem, label, data, w, stale, errColor) {
+  const known = data && typeof data.pct === 'number' && isFinite(data.pct);
+  const pct = known ? Math.round(data.pct) : null;
+  seg(lbl, label, undefined);
+  seg(barItem, bar(known ? pct : 0, w),
+    errColor || ((stale || !known) ? GRAY : colorFor(pct)));
+  // 4 pour "100%", 6 pour le plus long compte a rebours ("12h05m"). Le cache
+  // CLI n'en fournit pas : reserver sa place laisserait un trou permanent.
+  const reset = known && data.reset ? ' ' + padTo(data.reset, 6) : '';
+  seg(valItem, padTo(known ? pct + '%' : '--', 4) + reset, undefined);
+}
+
+// L'etat de l'API se lit deja sur les barres, grises quand la donnee est
+// perimee et teintees quand l'appel echoue, et n'importe quel segment se clique
+// pour relancer. Une icone de plus ne dirait rien que la couleur ne dise deja.
 function setStatus(src, next) {
   const when = (next > Date.now() + 2000) ? new Date(next).toLocaleTimeString() : 'imminent';
   const key = apiStatus.state + '|' + apiStatus.code + '|' + apiStatus.msg + '|' + src + '|' + when;
   if (key === lastKey) return;
   lastKey = key;
   const srcLabel = src === 'api' ? 'source: API' : (src === 'cache' ? 'source: cache CLI' : 'aucune source');
-  let icon = '$(sync)', color, tip = 'API: initialisation';
-  if (apiStatus.state === 'ok') { icon = ''; tip = 'API OK'; }
-  else if (apiStatus.state === 'cooldown') { icon = '$(clock)'; color = '#e59b45'; tip = 'API 429 (limite atteinte)'; }
-  else if (apiStatus.state === 'nocreds') { icon = '$(warning)'; color = '#e59b45'; tip = 'Pas de credentials Claude'; }
-  else if (apiStatus.state === 'http') { icon = '$(error)'; color = '#f14c4c'; tip = 'API HTTP ' + apiStatus.code; }
-  else if (apiStatus.state === 'err') { icon = '$(error)'; color = '#f14c4c'; tip = 'API erreur: ' + apiStatus.msg; }
+  let tip = 'API: initialisation';
+  if (apiStatus.state === 'ok') tip = 'API OK';
+  else if (apiStatus.state === 'cooldown') tip = 'API 429 (limite atteinte)';
+  else if (apiStatus.state === 'nocreds') tip = 'Pas de credentials Claude';
+  else if (apiStatus.state === 'http') tip = 'API HTTP ' + apiStatus.code;
+  else if (apiStatus.state === 'err') tip = 'API erreur: ' + apiStatus.msg;
   const md = new vscode.MarkdownString(undefined, true);
   md.isTrusted = true;
   md.appendMarkdown('**' + tip + '**\n\n');
   md.appendMarkdown(srcLabel + '\n\n');
   md.appendMarkdown('Prochaine actualisation vers ' + when + '\n\n');
   md.appendMarkdown('[$(sync) Forcer l\'actualisation](command:claudeRate.refresh)');
-  it.l5.tooltip = md;
-  it.l5.command = 'claudeRate.refresh';
-  it.b5.tooltip = md;
-  it.b5.command = 'claudeRate.refresh';
-  it.v5.tooltip = md;
-  it.v5.command = 'claudeRate.refresh';
-  it.l7.tooltip = md;
-  it.l7.command = 'claudeRate.refresh';
-  it.b7.tooltip = md;
-  it.b7.command = 'claudeRate.refresh';
-  it.v7.tooltip = md;
-  it.v7.command = 'claudeRate.refresh';
-  if (apiStatus.state === 'ok') { it.st.hide(); return; }
-  it.st.text = icon;
-  it.st.color = color;
-  it.st.tooltip = md;
-  it.st.command = 'claudeRate.refresh';
-  it.st.show();
+  for (const k of ['l5', 'b5', 'v5', 'l7', 'b7', 'v7']) {
+    it[k].tooltip = md;
+    it[k].command = 'claudeRate.refresh';
+  }
 }
 
 function render() {
@@ -296,11 +301,10 @@ function render() {
   if (key === lastDrawKey) return;
   lastDrawKey = key;
 
-  if (five) drawLine(it.l5, it.b5, it.v5, '5h', five, w, stale, errColor);
-  else { it.l5.hide(); it.b5.hide(); it.v5.hide(); }
-
-  if (seven) drawLine(it.l7, it.b7, it.v7, '7d', seven, w, stale, errColor);
-  else { it.l7.hide(); it.b7.hide(); it.v7.hide(); }
+  // Les deux lignes restent affichees meme sans donnee : une barre vide et
+  // grise se clique pour relancer, un item cache ne se clique pas.
+  drawLine(it.l5, it.b5, it.v5, '5h', five, w, stale, errColor);
+  drawLine(it.l7, it.b7, it.v7, '7d', seven, w, stale, errColor);
 }
 
 function activate(context) {
@@ -309,7 +313,6 @@ function activate(context) {
     context.subscriptions.push(s);
     return s;
   };
-  it.st = mk(107);
   it.l5 = mk(106); it.b5 = mk(105); it.v5 = mk(104);
   it.l7 = mk(103); it.b7 = mk(102); it.v7 = mk(101);
   context.subscriptions.push(vscode.commands.registerCommand('claudeRate.refresh', function () { cooldownUntil = 0; lastFetch = 0; failStreak = 0; fire(); }));

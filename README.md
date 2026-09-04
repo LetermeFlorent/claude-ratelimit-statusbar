@@ -20,7 +20,7 @@ Two lines, always visible, updating on their own:
 
 For each window: the share consumed, a bar that fills as you burn it, and how long until it resets.
 
-Bars are drawn with an embedded icon font, so they hold their shape whatever your font settings do to ASCII blocks. Each line carries its own colour, which is enough to read at a glance: green below 50 %, yellow below 75 %, orange below 90 %, red at 90 % and above. Data older than `staleSeconds` turns grey, so a stale number never passes for a fresh one. Hovering shows the data source and the next refresh time, and clicking anywhere on a line forces a refresh.
+Bars are drawn with an embedded icon font, so they hold their shape whatever your font settings do to ASCII blocks. Each line carries its own colour, which is enough to read at a glance: green below 50 %, yellow below 75 %, orange below 90 %, red at 90 % and above. Data older than `staleSeconds` turns grey, so a stale number never passes for a fresh one, and a failing call tints the bars orange or red. There is no separate status icon: the bars already carry that, and clicking anywhere on a line forces a refresh. Both lines stay on screen even with no data at all, as empty grey bars reading `--`, so there is always something to click.
 
 ## Where the numbers come from
 
@@ -65,9 +65,9 @@ Everything hangs off a single randomized loop: sync, then render, every `apiInte
 
 If the bars render as empty boxes, restart VS Code. The icon font is loaded at startup, and a freshly installed extension does not get it until then.
 
-A warning triangle instead of bars means no usable credentials were found at `~/.claude/.credentials.json`. Sign in with Claude Code once and it appears.
+Grey bars reading `--` with an orange tint mean no usable credentials were found at `~/.claude/.credentials.json` (or in the keychain on macOS). Sign in with Claude Code once and the numbers appear.
 
-A clock icon means you hit HTTP 429 and the extension is backing off. The tooltip shows when it will try again; clicking retries immediately, which is usually not what you want.
+Orange bars mean you hit HTTP 429 and the extension is backing off. The tooltip shows when it will try again; clicking retries immediately, which is usually not what you want.
 
 If the numbers look frozen while VS Code sits in the background, that is the `idleMultiplier` at work: cycles are spaced out, not stopped. Set it to 1 for a single cadence, or hover to check the source and the next refresh time.
 

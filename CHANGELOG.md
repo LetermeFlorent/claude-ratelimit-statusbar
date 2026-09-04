@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 - 2026-09-04
+
+- Changed: the status icon is gone. A spinner, a clock or a warning triangle said nothing the bars were not already saying by going grey or turning orange, and every segment was already clickable to force a refresh.
+- Changed: both lines stay on screen even with no data at all, as empty grey bars reading `--`. They used to disappear entirely, which left nothing to click on exactly when a refresh was needed.
+- Changed: readings are padded to a fixed width, so going from `9%` to `100%` no longer widens the item and shifts everything to its left. The countdown is padded too when there is one; the CLI cache provides none, and reserving its space would leave a permanent gap.
+
 ## 0.4.1 - 2026-09-04
 
 - Fixed: on macOS the extension found no credentials at all, since Claude Code keeps its tokens in the keychain rather than in `~/.claude/.credentials.json`. The file is still read first, and the keychain is queried only when it is missing. Not validated on real Apple hardware.
