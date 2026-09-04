@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0 — 2026-09-04
+
+- Changed: single randomized loop (sync, then render) every `apiIntervalSeconds` + 0–25 s re-rolled each cycle — the fixed 5 s display timer is gone, so nothing redraws or wakes up between syncs. Setting `claudeRate.refreshSeconds` removed.
+- Changed: re-render also happens on settings change, window refocus (from cache, network only if stale) and manual refresh.
+
 ## 0.2.13 — 2026-08-10
 
 - Fixed: the tooltip (source, next refresh, force-refresh link) is now attached to every segment — labels, bars and values — instead of the bars alone.

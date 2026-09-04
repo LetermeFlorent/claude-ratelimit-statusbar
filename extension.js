@@ -101,7 +101,7 @@ async function callUsage(token) {
 
 let apiSnap = null;
 let apiStatus = { state: 'init', code: 0, msg: '' };
-let cooldownUntil = 0, lastFetch = 0, fetching = false, failStreak = 0, JITTER = 0;
+let cooldownUntil = 0, lastFetch = 0, fetching = false, failStreak = 0;
 
 function writeApiCache(o) { try { fs.writeFileSync(API_CACHE, JSON.stringify(o)); } catch (_) { } }
 
@@ -142,10 +142,30 @@ async function maybeFetch(force) {
 const it = {};
 let timer, lastKey = '';
 
-function scheduled() {
-  const ms = Math.max(2, Number(cfg().get('refreshSeconds')) || 5) * 1000;
-  clearInterval(timer);
-  timer = setInterval(render, ms);
+function baseIntervalMs() {
+  return Math.max(30, Number(cfg().get('apiIntervalSeconds')) || 180) * 1000;
+}
+
+function scheduleNext() {
+  clearTimeout(timer);
+  timer = setTimeout(fire, baseIntervalMs() + Math.floor(Math.random() * 25000));
+}
+
+function maybeFetchIfStale() {
+  if (!apiSnap) return maybeFetch(false);
+  if (Date.now() - apiSnap.ts > baseIntervalMs()) return maybeFetch(false);
+  return Promise.resolve();
+}
+
+async function fire() {
+  try {
+    if (cfg().get('apiFallback') !== false) {
+      await maybeFetchIfStale();
+    }
+  } finally {
+    render();
+    scheduleNext();
+  }
 }
 
 function bar(pct, w) {
@@ -209,13 +229,6 @@ function render() {
   const w = Math.max(4, Math.min(20, Number(cfg().get('barWidth')) || 8));
   const staleMs = Math.max(10, Number(cfg().get('staleSeconds')) || 300) * 1000;
 
-  const iv = Math.max(30, Number(cfg().get('apiIntervalSeconds')) || 180) * 1000;
-  const wanted = iv + JITTER;
-
-  if (cfg().get('apiFallback') !== false) {
-    if (!apiSnap || Date.now() - apiSnap.ts > wanted) maybeFetch();
-  }
-
   let snap = apiSnap;
   let src = 'api';
   if (!snap) { snap = csSnapshot(); src = snap ? 'cache' : 'none'; }
@@ -223,7 +236,7 @@ function render() {
 
   let next = Date.now();
   if (Date.now() < cooldownUntil) next = cooldownUntil;
-  else if (apiSnap) next = apiSnap.ts + wanted;
+  else if (apiSnap) next = apiSnap.ts + baseIntervalMs();
 
   setStatus(src, next);
 
@@ -250,17 +263,17 @@ function activate(context) {
   it.st = mk(107);
   it.l5 = mk(106); it.b5 = mk(105); it.v5 = mk(104);
   it.l7 = mk(103); it.b7 = mk(102); it.v7 = mk(101);
-  JITTER = Math.floor(Math.random() * 25000);
-  context.subscriptions.push(vscode.commands.registerCommand('claudeRate.refresh', function () { cooldownUntil = 0; lastFetch = 0; failStreak = 0; maybeFetch(true); render(); }));
+  context.subscriptions.push(vscode.commands.registerCommand('claudeRate.refresh', function () { cooldownUntil = 0; lastFetch = 0; failStreak = 0; fire(); }));
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(function (e) {
-    if (e.affectsConfiguration('claudeRate')) { scheduled(); render(); }
+    if (e.affectsConfiguration('claudeRate')) { render(); scheduleNext(); }
   }));
-  context.subscriptions.push(vscode.window.onDidChangeWindowState(function () { render(); }));
-  context.subscriptions.push({ dispose: function () { clearInterval(timer); } });
-  render();
-  scheduled();
+  context.subscriptions.push(vscode.window.onDidChangeWindowState(function (e) {
+    if (e.window.active) { maybeFetchIfStale(); render(); }
+  }));
+  context.subscriptions.push({ dispose: function () { clearTimeout(timer); } });
+  fire();
 }
 
-function deactivate() { clearInterval(timer); }
+function deactivate() { clearTimeout(timer); }
 
 module.exports = { activate, deactivate };

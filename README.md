@@ -53,12 +53,13 @@ Want zero network access? Set `claudeRate.apiFallback` to `false` and the extens
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `claudeRate.refreshSeconds` | `5` | Display refresh interval, in seconds |
 | `claudeRate.apiIntervalSeconds` | `180` | Minimum delay between two usage API calls. Higher means less risk of 429 |
 | `claudeRate.staleSeconds` | `300` | Age past which the bars are greyed out, in seconds |
 | `claudeRate.barWidth` | `8` | Bar width, in cells (clamped to 4–20) |
 | `claudeRate.apiFallback` | `true` | Query the usage API as the primary source. `false` means CLI cache only |
 | `claudeRate.cachePath` | `""` | Path to `cs-rate-cache.json` (empty means `%TEMP%`) |
+
+The display follows a single randomized loop (`apiIntervalSeconds` + 0–25 s re-rolled every cycle): sync, then render. No redraws happen in between, and refocusing the window re-renders from the cache.
 
 ## Commands
 
