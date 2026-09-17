@@ -79,3 +79,45 @@ test('onAccountChanged ne fait rien quand le compte est le meme', function () {
     assert.strictEqual(h.ext.__test.state.getApiSnap(), null);
   } finally { h.restore(); }
 });
+
+test('un changement du fichier de credentials declenche un cycle force', async function () {
+  const box = makeSandbox();
+  const h = loadExtension({ config: { apiFallback: true, apiIntervalSeconds: 180, barWidth: 8 }, homedir: box.home, tmpdir: box.tmp });
+  const calls = [];
+  h.ext.__test.maybeFetch = function (force) { calls.push(force === true); return Promise.resolve(); };
+  try {
+    box.writeCreds('sk-ant-aaaaaaaaaaaa');
+    h.ext.activate({ subscriptions: [] });
+    await h.ext.__test.getToken();
+    h.ext.__test.state.setApiSnap({ five: { pct: 12, reset: '3h00m' }, seven: null, ts: Date.now() });
+    calls.length = 0;
+
+    box.writeCreds('sk-ant-bbbbbbbbbbbb');
+    await h.ext.__test.credentialsChanged();
+
+    assert.strictEqual(h.ext.__test.state.mem.accessToken, null,
+      'le jeton en memoire doit avoir ete jete');
+    assert.strictEqual(calls.length, 1, 'le changement doit declencher un cycle');
+    assert.strictEqual(calls[0], true, 'ce cycle doit etre force');
+    h.ext.deactivate();
+  } finally { h.restore(); box.cleanup(); }
+});
+
+test('un fichier reecrit sans changer de compte ne declenche aucun cycle', async function () {
+  const box = makeSandbox();
+  const h = loadExtension({ config: { apiFallback: true, apiIntervalSeconds: 180, barWidth: 8 }, homedir: box.home, tmpdir: box.tmp });
+  const calls = [];
+  h.ext.__test.maybeFetch = function (force) { calls.push(force === true); return Promise.resolve(); };
+  try {
+    box.writeCreds('sk-ant-aaaaaaaaaaaa');
+    h.ext.activate({ subscriptions: [] });
+    await h.ext.__test.getToken();
+    calls.length = 0;
+
+    box.writeCreds('sk-ant-aaaaaaaaaaaa');
+    await h.ext.__test.credentialsChanged();
+
+    assert.strictEqual(calls.length, 0, 'un rafraichissement de jeton du meme compte ne doit rien relancer');
+    h.ext.deactivate();
+  } finally { h.restore(); box.cleanup(); }
+});

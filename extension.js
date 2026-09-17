@@ -211,6 +211,36 @@ function onAccountChanged(key) {
   return true;
 }
 
+let watching = false;
+
+async function credentialsChanged() {
+  const j = await readCredentials();
+  const o = j && j.claudeAiOauth;
+  if (!onAccountChanged(accountKey(o))) return;
+  cooldownUntil = 0;
+  lastFetch = 0;
+  failStreak = 0;
+  await fire(true);
+}
+
+// fs.watch perd l'evenement quand le fichier est remplace de facon atomique,
+// ce que fait Claude Code a chaque ecriture, et le descripteur suit alors
+// l'ancien fichier. fs.watchFile scrute et survit au remplacement.
+function watchCredentials() {
+  if (watching) return;
+  watching = true;
+  fs.watchFile(CRED, { interval: 2000 }, function (cur, prev) {
+    if (cur.mtimeMs === prev.mtimeMs && cur.size === prev.size) return;
+    credentialsChanged();
+  });
+}
+
+function unwatchCredentials() {
+  if (!watching) return;
+  watching = false;
+  fs.unwatchFile(CRED);
+}
+
 function baseIntervalMs() {
   return Math.max(30, Number(cfg().get('apiIntervalSeconds')) || 180) * 1000;
 }
@@ -362,11 +392,12 @@ function activate(context) {
   context.subscriptions.push(vscode.window.onDidChangeWindowState(function (e) {
     if (e.focused) fire();
   }));
-  context.subscriptions.push({ dispose: function () { clearTimeout(timer); } });
+  watchCredentials();
+  context.subscriptions.push({ dispose: function () { clearTimeout(timer); unwatchCredentials(); } });
   fire();
 }
 
-function deactivate() { clearTimeout(timer); }
+function deactivate() { clearTimeout(timer); unwatchCredentials(); }
 
 // Surface reservee aux tests : l'hote d'extension n'appelle que activate et
 // deactivate, mais les fonctions internes n'ont aucun autre point d'entree.
@@ -379,6 +410,9 @@ const __test = {
   accountKey,
   apiCacheFile,
   onAccountChanged,
+  watchCredentials,
+  unwatchCredentials,
+  credentialsChanged,
   state: {
     mem,
     getApiSnap() { return apiSnap; },
