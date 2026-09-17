@@ -176,6 +176,11 @@ async function maybeFetch(force) {
 const it = {};
 let timer, lastKey = '', lastDrawKey = '';
 
+// render() memoise son dernier dessin et sort si rien n'a change. Apres un
+// forcage demande a la main, il faut redessiner meme a chiffres identiques,
+// sinon le clic n'a aucun effet visible et passe pour mort.
+function forceRedraw() { lastDrawKey = ''; lastKey = ''; }
+
 function baseIntervalMs() {
   return Math.max(30, Number(cfg().get('apiIntervalSeconds')) || 180) * 1000;
 }
@@ -195,16 +200,17 @@ function scheduleNext() {
   timer = setTimeout(fire, baseIntervalMs() * mult + jitterMs());
 }
 
-function maybeFetchIfStale() {
-  if (!apiSnap) return maybeFetch(false);
-  if (Date.now() - apiSnap.ts > baseIntervalMs()) return maybeFetch(false);
+function maybeFetchIfStale(force) {
+  if (force) return module.exports.__test.maybeFetch(true);
+  if (!apiSnap) return module.exports.__test.maybeFetch(false);
+  if (Date.now() - apiSnap.ts > baseIntervalMs()) return module.exports.__test.maybeFetch(false);
   return Promise.resolve();
 }
 
-async function fire() {
+async function fire(force) {
   try {
     if (cfg().get('apiFallback') !== false) {
-      await maybeFetchIfStale();
+      await maybeFetchIfStale(force === true);
     }
   } finally {
     render();
@@ -315,7 +321,11 @@ function activate(context) {
   };
   it.l5 = mk(106); it.b5 = mk(105); it.v5 = mk(104);
   it.l7 = mk(103); it.b7 = mk(102); it.v7 = mk(101);
-  context.subscriptions.push(vscode.commands.registerCommand('claudeRate.refresh', function () { cooldownUntil = 0; lastFetch = 0; failStreak = 0; fire(); }));
+  context.subscriptions.push(vscode.commands.registerCommand('claudeRate.refresh', function () {
+    cooldownUntil = 0; lastFetch = 0; failStreak = 0;
+    forceRedraw();
+    return fire(true);
+  }));
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(function (e) {
     if (e.affectsConfiguration('claudeRate')) { render(); scheduleNext(); }
   }));
