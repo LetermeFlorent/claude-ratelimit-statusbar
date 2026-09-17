@@ -29,3 +29,12 @@ test('activate cree six items de barre d etat et enregistre la commande', functi
     h.restore();
   }
 });
+
+test('PAD est bien un U+2007 FIGURE SPACE, comme son commentaire l annonce', function () {
+  const h = loadExtension({ config: {} });
+  try {
+    assert.strictEqual(h.ext.__test.PAD.length, 1);
+    assert.strictEqual(h.ext.__test.PAD.codePointAt(0), 0x2007,
+      'PAD doit avoir la chasse d un chiffre, sinon les items se decalent');
+  } finally { h.restore(); }
+});

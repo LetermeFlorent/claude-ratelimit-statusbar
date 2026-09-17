@@ -307,7 +307,7 @@ function seg(item, text, color) {
 // U+2007 FIGURE SPACE a la chasse d'un chiffre : sans lui, passer de "9%" a
 // "100%" ou perdre le compte a rebours elargit l'item et decale tout ce qui
 // suit dans la barre d'etat.
-const PAD = ' ';
+const PAD = '\u2007';
 
 function padTo(text, width) {
   const s = String(text);
@@ -427,6 +427,7 @@ const __test = {
   unwatchCredentials,
   credentialsChanged,
   readCredentials,
+  PAD,
   state: {
     mem,
     getApiSnap() { return apiSnap; },
