@@ -121,3 +121,18 @@ test('un fichier reecrit sans changer de compte ne declenche aucun cycle', async
     h.ext.deactivate();
   } finally { h.restore(); box.cleanup(); }
 });
+
+test('le fichier de credentials prime toujours sur le cache trousseau', async function () {
+  const box = makeSandbox();
+  const h = loadExtension({ config: {}, homedir: box.home, tmpdir: box.tmp });
+  try {
+    box.writeCreds('sk-ant-aaaaaaaaaaaa');
+    const first = await h.ext.__test.readCredentials();
+    assert.strictEqual(first.claudeAiOauth.accessToken, 'sk-ant-aaaaaaaaaaaa');
+
+    box.writeCreds('sk-ant-bbbbbbbbbbbb');
+    const second = await h.ext.__test.readCredentials();
+    assert.strictEqual(second.claudeAiOauth.accessToken, 'sk-ant-bbbbbbbbbbbb',
+      'aucune mise en cache ne doit masquer une reecriture du fichier');
+  } finally { h.restore(); box.cleanup(); }
+});

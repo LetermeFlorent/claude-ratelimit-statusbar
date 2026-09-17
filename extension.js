@@ -69,8 +69,21 @@ function readKeychain() {
   });
 }
 
-async function readCredentials() {
-  return readJson(CRED) || await readKeychain();
+const keychainMem = { value: null, ts: 0 };
+const KEYCHAIN_TTL = 60000;
+
+// Le fichier est relu a chaque fois, c'est quelques centaines d'octets. Le
+// repli trousseau lance un processus externe avec un delai d'attente de cinq
+// secondes : lui seul est memoise.
+async function readCredentials(force) {
+  const fromFile = readJson(CRED);
+  if (fromFile) return fromFile;
+  const now = Date.now();
+  if (!force && keychainMem.value && now - keychainMem.ts < KEYCHAIN_TTL) return keychainMem.value;
+  const k = await readKeychain();
+  keychainMem.value = k;
+  keychainMem.ts = now;
+  return k;
 }
 
 function colorFor(pct) {
@@ -214,7 +227,7 @@ function onAccountChanged(key) {
 let watching = false;
 
 async function credentialsChanged() {
-  const j = await readCredentials();
+  const j = await readCredentials(true);
   const o = j && j.claudeAiOauth;
   if (!onAccountChanged(accountKey(o))) return;
   cooldownUntil = 0;
@@ -413,6 +426,7 @@ const __test = {
   watchCredentials,
   unwatchCredentials,
   credentialsChanged,
+  readCredentials,
   state: {
     mem,
     getApiSnap() { return apiSnap; },
