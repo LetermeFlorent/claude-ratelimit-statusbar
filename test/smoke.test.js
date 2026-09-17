@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { loadExtension } = require('./load-extension.js');
+const { makeSandbox } = require('./sandbox.js');
 
 test('extension.js se charge avec le stub vscode et expose ses internes', function () {
   const h = loadExtension({ config: { barWidth: 8 } });
@@ -18,15 +19,18 @@ test('extension.js se charge avec le stub vscode et expose ses internes', functi
 });
 
 test('activate cree six items de barre d etat et enregistre la commande', function () {
-  const h = loadExtension({ config: { barWidth: 8, apiFallback: false } });
+  const box = makeSandbox();
+  box.writeCreds('sk-ant-aaaaaaaaaaaa');
+  const h = loadExtension({ config: { barWidth: 8, apiFallback: false }, homedir: box.home, tmpdir: box.tmp });
   try {
     const subs = [];
     h.ext.activate({ subscriptions: subs });
     assert.strictEqual(h.vscode.__items.length, 6);
     assert.strictEqual(typeof h.vscode.__commands['claudeRate.refresh'], 'function');
-    h.ext.deactivate();
   } finally {
+    h.ext.deactivate();
     h.restore();
+    box.cleanup();
   }
 });
 
