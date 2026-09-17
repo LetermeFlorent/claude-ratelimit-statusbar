@@ -16,9 +16,6 @@ const API_CACHE_PREFIX = 'claude-ratelimit-api-cache';
 
 const mem = { accessToken: null, expiresAt: 0, account: null };
 
-// Champs qui identifient le compte et ne bougent pas quand le jeton tourne.
-// L'ordre compte : le premier present gagne. Les noms varient selon la version
-// de Claude Code, d'ou la liste plutot qu'un champ unique.
 const STABLE_ID_FIELDS = ['organizationUuid', 'accountUuid', 'account_uuid', 'accountId', 'emailAddress', 'email'];
 
 function stableId(cred) {
@@ -33,15 +30,6 @@ function stableId(cred) {
   return null;
 }
 
-// Le cache disque etait un chemin unique, donc partage par tous les comptes :
-// apres un changement de compte, le snapshot du precedent ressortait pendant
-// tout un intervalle. La cle est un hachage tronque, jamais la valeur en clair.
-//
-// Hacher l'accessToken serait faux : il tourne toutes les quelques heures pour
-// le MEME compte, et chaque rotation passerait alors pour un changement de
-// compte (barre en "--", backoff 429 abandonne, fichier de cache orphelin de
-// plus dans tmp). On prend donc un identifiant stable des credentials, et on ne
-// retombe sur le jeton que si aucun n'est present.
 function accountKey(cred) {
   if (!cred || typeof cred !== 'object') return null;
   const id = stableId(cred);
@@ -65,12 +53,10 @@ function csCacheFile() {
 }
 
 function readJson(p) {
-  try { return JSON.parse(fs.readFileSync(p, 'utf8').replace(/^﻿/, '')); }
+  try { return JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '')); }
   catch (_) { return null; }
 }
 
-// Sur macOS, Claude Code range ses jetons dans le trousseau plutot que dans
-// .credentials.json, qui peut donc etre absent alors que la session est valide.
 const KEYCHAIN_SERVICES = ['Claude Code-credentials', 'Claude Code'];
 
 function readKeychain() {
@@ -87,7 +73,7 @@ function readKeychain() {
             try {
               const j = JSON.parse(String(stdout).trim());
               if (j && j.claudeAiOauth) { resolve(j); return; }
-            } catch (_) { /* entree presente mais illisible, on tente la suivante */ }
+            } catch (_) { }
           }
           next();
         });
@@ -99,9 +85,6 @@ function readKeychain() {
 const keychainMem = { value: null, ts: 0 };
 const KEYCHAIN_TTL = 60000;
 
-// Le fichier est relu a chaque fois, c'est quelques centaines d'octets. Le
-// repli trousseau lance un processus externe avec un delai d'attente de cinq
-// secondes : lui seul est memoise.
 async function readCredentials(force) {
   const fromFile = readJson(CRED);
   if (fromFile) return fromFile;
@@ -142,13 +125,6 @@ function csSnapshot() {
 
 const NET_TIMEOUT = 8000;
 
-// Node ne pose aucune limite de duree sur fetch : face a un serveur qui accepte
-// la connexion puis ne repond plus, undici garde la main plusieurs minutes.
-// Pendant ce temps le verrou fetching reste arme et chaque clic de forcage part
-// dans pendingForce sans que rien ne bouge a l'ecran.
-//
-// AbortController et non AbortSignal.timeout, absent du Node 16 qu'embarquent
-// les VS Code que le champ engines annonce encore.
 function fetchWithTimeout(url, opts) {
   const ac = new AbortController();
   const t = setTimeout(function () { ac.abort(); }, NET_TIMEOUT);
@@ -170,8 +146,6 @@ async function refreshToken(refresh) {
 async function getToken() {
   const j = await readCredentials();
   const o = j && j.claudeAiOauth;
-  // Relire avant de servir le cache memoire : c'est la seule facon de voir un
-  // changement de compte, le jeton precedent restant valide des heures.
   onAccountChanged(accountKey(j));
   if (mem.accessToken && Date.now() < mem.expiresAt - 60000) return mem.accessToken;
   if (!o || !o.accessToken) return null;
@@ -183,12 +157,6 @@ async function getToken() {
   return null;
 }
 
-// Chaque fenetre VS Code a son propre hote d'extension et aucune ne reecrit
-// .credentials.json. A l'expiration, toutes echangent donc le meme
-// refresh_token et un serveur qui fait tourner ses jetons n'en honore qu'un :
-// les autres tombaient en "Pas de credentials Claude" jusqu'au prochain passage
-// du CLI. Le CLI, lui, met le fichier a jour ; le relire rattrape le jeton du
-// gagnant, quel qu'il soit.
 async function tokenFromFile(previous) {
   const j = await readCredentials(true);
   const o = j && j.claudeAiOauth;
@@ -199,11 +167,6 @@ async function tokenFromFile(previous) {
   return o.accessToken;
 }
 
-// Les en-tetes passent par l'entree standard, pas par argv : la ligne de
-// commande d'un processus est lisible par n'importe quel programme de la
-// session, et le jeton OAuth y restait en clair le temps de l'appel.
-// curl lit un en-tete par ligne depuis -H @- depuis la 7.55, que Windows 10
-// embarque.
 function curlGet(url, headers) {
   const lines = [];
   for (const k in headers) { lines.push(k + ': ' + headers[k]); }
@@ -220,16 +183,13 @@ function curlGet(url, headers) {
         function (_e, stdout) { done(stdout); });
     } catch (_) { done(''); return; }
     if (!child.stdin) { done(''); return; }
-    child.stdin.on('error', function () { /* curl absent, ou sorti avant d'avoir lu */ });
+    child.stdin.on('error', function () { });
     child.stdin.end(lines.join('\n') + '\n');
   });
 }
 
 async function callUsage(token) {
   const headers = { Authorization: 'Bearer ' + token, 'anthropic-beta': 'oauth-2025-04-20', 'Content-Type': 'application/json' };
-  // fetch global n'arrive qu'avec Node 18. Sur le Node 16 des VS Code couverts
-  // par le champ engines, l'appel jetait une ReferenceError a chaque cycle
-  // avant de tomber sur le repli.
   if (typeof fetch !== 'function') return curlGet(USAGE_URL, headers);
   try {
     const r = await fetchWithTimeout(USAGE_URL, { headers });
@@ -239,30 +199,17 @@ async function callUsage(token) {
   } catch (_) { return curlGet(USAGE_URL, headers); }
 }
 
-// Meme raison que fetcher : la production garde son propre lien vers
-// callUsage, les tests le remplacent sans passer par module.exports.
 let usageCaller = callUsage;
 
 let apiSnap = null;
 let apiStatus = { state: 'init', code: 0, msg: '' };
 let cooldownUntil = 0, lastFetch = 0, fetching = false, failStreak = 0;
-// Un 429 vient du serveur : le clic de forcage n'a pas le droit de le jeter,
-// contrairement au delai que l'extension s'impose elle-meme.
 let cooldownIs429 = false;
 let lastForce = 0, pendingForce = false;
 const FORCE_MIN_INTERVAL = 8000;
 
-// Pose par deactivate et par le dispose de la subscription. Un fire en vol dure
-// jusqu'a huit secondes avec le repli curl : sans ce drapeau il rearme son
-// timer apres la desactivation et l'extension sonde /usage indefiniment, en
-// ecrivant dans des items deja liberes.
 let disposed = false;
 
-// writeFileSync tronque puis reecrit. Une autre fenetre qui lit pendant ce
-// creux obtient un fichier vide, ne voit donc pas le verrou fetchingUntil et
-// part taper /usage a son tour : exactement ce que le verrou devait empecher,
-// avec un 429 sur le compte de l'utilisateur au bout. Le rename remplace le
-// fichier d'un bloc, sur NTFS comme sur ext4.
 function writeApiCache(o) {
   const dest = apiCacheFile();
   const tmp = dest + '.' + process.pid + '.tmp';
@@ -274,18 +221,12 @@ function writeApiCache(o) {
   }
 }
 
-// Un 500, un DNS mort ou une coupure reseau ne declenchaient aucun recul :
-// seul le 429 comptait, et l'extension retapait toutes les 180 s sans fin. Le
-// recul est marque comme interne, donc un clic de forcage le jette, a la
-// difference de celui qu'impose le serveur.
 function backoffLocal() {
   failStreak++;
   cooldownUntil = Date.now() + Math.min(300000, 30000 * Math.pow(2, failStreak - 1));
   cooldownIs429 = false;
 }
 
-// Cache herite de la 0.5.0, sans suffixe de compte : il peut contenir les
-// chiffres d'un autre compte et plus personne ne l'ecrit.
 let legacyPurged = false;
 
 function purgeLegacyCache() {
@@ -294,9 +235,6 @@ function purgeLegacyCache() {
   try { fs.unlinkSync(path.join(os.tmpdir(), API_CACHE_PREFIX + '.json')); } catch (_) { }
 }
 
-// apiCacheFile() depend de mem.account, que seul un passage par les credentials
-// renseigne. Au demarrage il vaut null, donc sans cette resolution le premier
-// cycle lisait le fichier sans suffixe avant meme d'atteindre getToken.
 async function resolveAccount() {
   const j = await readCredentials();
   onAccountChanged(accountKey(j));
@@ -306,10 +244,7 @@ async function resolveAccount() {
 async function maybeFetch(force, replay) {
   if (disposed) return;
   const now = Date.now();
-  // Le backoff 429 tient meme sur un rejeu : c'est le serveur qui l'impose.
   if (force && cooldownIs429 && now < cooldownUntil) return;
-  // Un clic pendant un appel en vol ne doit pas se perdre : il est rejoue dans
-  // le finally plutot que d'echouer en silence.
   if (fetching) { if (force) pendingForce = true; return; }
   if (force && !replay && now - lastForce < FORCE_MIN_INTERVAL) return;
   if (!force && (now < cooldownUntil || now - lastFetch < API_MIN_INTERVAL)) return;
@@ -354,14 +289,8 @@ async function maybeFetch(force, replay) {
 const it = {};
 let timer, lastKey = '', lastDrawKey = '';
 
-// render() memoise son dernier dessin et sort si rien n'a change. Apres un
-// forcage demande a la main, il faut redessiner meme a chiffres identiques,
-// sinon le clic n'a aucun effet visible et passe pour mort.
 function forceRedraw() { lastDrawKey = ''; lastKey = ''; }
 
-// Un jeton OAuth Claude vit plusieurs heures. Sans cette comparaison, changer
-// de compte laissait l'extension interroger /usage avec l'ancien jeton et
-// afficher des chiffres justes mais attribues au mauvais compte.
 function onAccountChanged(key) {
   if (key === mem.account) return false;
   mem.account = key;
@@ -381,10 +310,6 @@ function delay(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 async function credentialsChanged() {
   if (disposed) return;
   let key = accountKey(await readCredentials(true));
-  // Claude Code remplace le fichier de facon atomique, et c'est exactement ce
-  // remplacement que watchFile signale : la lecture peut tomber sur un fichier
-  // dechire, readJson rend null, et une cle nulle passerait pour une
-  // deconnexion ("Pas de credentials Claude") jusqu'au cycle suivant.
   if (key === null && mem.account !== null) {
     await delay(TORN_READ_RETRY_MS);
     if (disposed) return;
@@ -398,9 +323,6 @@ async function credentialsChanged() {
   await fire(true);
 }
 
-// fs.watch perd l'evenement quand le fichier est remplace de facon atomique,
-// ce que fait Claude Code a chaque ecriture, et le descripteur suit alors
-// l'ancien fichier. fs.watchFile scrute et survit au remplacement.
 function watchCredentials() {
   if (watching) return;
   watching = true;
@@ -432,14 +354,11 @@ function clearTimer() { clearTimeout(timer); timer = undefined; }
 function scheduleNext() {
   clearTimer();
   if (disposed) return;
-  // Fenetre en arriere-plan : on espace sans couper, Claude Code consomme aussi hors focus.
   const idle = vscode.window.state && vscode.window.state.focused === false;
   const mult = idle ? Math.max(1, Number(cfg().get('idleMultiplier')) || 1) : 1;
   timer = setTimeout(fire, baseIntervalMs() * mult + jitterMs());
 }
 
-// Indirection interne : la production ne passe jamais par module.exports, que
-// n'importe qui peut reecrire. Les tests remplacent explicitement fetcher.
 let fetcher = maybeFetch;
 
 function maybeFetchIfStale(force) {
@@ -473,9 +392,6 @@ function seg(item, text, color) {
   item.show();
 }
 
-// U+2007 FIGURE SPACE a la chasse d'un chiffre : sans lui, passer de "9%" a
-// "100%" ou perdre le compte a rebours elargit l'item et decale tout ce qui
-// suit dans la barre d'etat.
 const PAD = '\u2007';
 
 function padTo(text, width) {
@@ -489,15 +405,10 @@ function drawLine(lbl, barItem, valItem, label, data, w, stale, errColor) {
   seg(lbl, label, undefined);
   seg(barItem, bar(known ? pct : 0, w),
     errColor || ((stale || !known) ? GRAY : colorFor(pct)));
-  // 4 pour "100%", 6 pour le plus long compte a rebours ("12h05m"). Le cache
-  // CLI n'en fournit pas : reserver sa place laisserait un trou permanent.
   const reset = known && data.reset ? ' ' + padTo(data.reset, 6) : '';
   seg(valItem, padTo(known ? pct + '%' : '--', 4) + reset, undefined);
 }
 
-// L'etat de l'API se lit deja sur les barres, grises quand la donnee est
-// perimee et teintees quand l'appel echoue, et n'importe quel segment se clique
-// pour relancer. Une icone de plus ne dirait rien que la couleur ne dise deja.
 function setStatus(src, next) {
   const when = (next > Date.now() + 2000) ? new Date(next).toLocaleTimeString() : 'imminent';
   const key = apiStatus.state + '|' + apiStatus.code + '|' + apiStatus.msg + '|' + src + '|' + when;
@@ -550,8 +461,6 @@ function render() {
   if (key === lastDrawKey) return;
   lastDrawKey = key;
 
-  // Les deux lignes restent affichees meme sans donnee : une barre vide et
-  // grise se clique pour relancer, un item cache ne se clique pas.
   drawLine(it.l5, it.b5, it.v5, '5h', five, w, stale, errColor);
   drawLine(it.l7, it.b7, it.v7, '7d', seven, w, stale, errColor);
 }
@@ -566,8 +475,6 @@ function activate(context) {
   it.l5 = mk(106); it.b5 = mk(105); it.v5 = mk(104);
   it.l7 = mk(103); it.b7 = mk(102); it.v7 = mk(101);
   context.subscriptions.push(vscode.commands.registerCommand('claudeRate.refresh', function () {
-    // cooldownUntil n'est remis a zero que s'il vient du delai interne. Celui
-    // d'un 429 est impose par le serveur : le jeter fait retaper aussitot.
     if (!cooldownIs429) { cooldownUntil = 0; }
     lastFetch = 0; failStreak = 0;
     forceRedraw();
@@ -586,8 +493,6 @@ function activate(context) {
 
 function deactivate() { disposed = true; clearTimer(); unwatchCredentials(); }
 
-// Surface reservee aux tests : l'hote d'extension n'appelle que activate et
-// deactivate, mais les fonctions internes n'ont aucun autre point d'entree.
 const __test = {
   getToken,
   tokenFromFile,

@@ -18,9 +18,6 @@ test('accountKey est stable, distinct par compte, et ne contient pas le jeton', 
   } finally { h.restore(); }
 });
 
-// Le coeur du correctif : un accessToken tourne toutes les quelques heures pour
-// le meme compte. Le hacher faisait passer chaque rotation pour un changement
-// de compte, avec remise a zero du backoff et barre en "--".
 test('la rotation du jeton d un meme compte ne change pas la cle', function () {
   const h = loadExtension({ config: {} });
   try {
@@ -141,7 +138,6 @@ test('un fichier reecrit sans changer de compte ne declenche aucun cycle', async
     await h.ext.__test.getToken();
     calls.length = 0;
 
-    // Rotation du jeton, meme organisation : c'est le cas frequent.
     box.writeCreds('sk-ant-zzzzzzzzzzzz', { organizationUuid: 'org-1111' });
     await h.ext.__test.credentialsChanged();
 
@@ -149,8 +145,6 @@ test('un fichier reecrit sans changer de compte ne declenche aucun cycle', async
   } finally { h.ext.deactivate(); h.ext.__test.setFetcher(null); h.restore(); box.cleanup(); }
 });
 
-// watchFile se declenche pile pendant le remplacement atomique du fichier : la
-// lecture peut tomber sur un contenu tronque.
 test('une lecture dechiree ne passe pas pour une deconnexion', async function () {
   const box = makeSandbox();
   const h = loadExtension({ config: { apiFallback: true, apiIntervalSeconds: 180, barWidth: 8 }, homedir: box.home, tmpdir: box.tmp });

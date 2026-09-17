@@ -5,12 +5,6 @@ const path = require('path');
 const { loadExtension } = require('./load-extension.js');
 const { makeSandbox } = require('./sandbox.js');
 
-// apiFallback reste actif : c'est justement le chemin reseau qu'on veut voir
-// declenche. Le fetcher interne est remplace par un compteur, aucun appel ne
-// sort. activate() est indispensable : render() ecrit dans les items de la
-// barre, qui n'existent pas avant. Son propre cycle d'amorcage est retire du
-// compteur. deactivate() coupe le timer de scheduleNext, sans quoi le processus
-// de test reste en vie jusqu'au cycle suivant.
 async function withStubbedFetch(config, fn) {
   const box = makeSandbox();
   box.writeCreds('sk-ant-aaaaaaaaaaaa');
@@ -75,16 +69,12 @@ test('la commande claudeRate.refresh force le cycle et reautorise le redessin', 
   } finally { h.ext.deactivate(); h.ext.__test.setFetcher(null); h.restore(); box.cleanup(); }
 });
 
-// activate() lance son propre cycle d'amorcage. Tant qu'il est en vol, un
-// forcage se met simplement en attente : les tests attendent donc qu'il retombe.
 async function settle(h) {
   for (let i = 0; i < 200 && h.ext.__test.state.isFetching(); i++) {
     await new Promise(function (r) { setTimeout(r, 5); });
   }
 }
 
-// Ici c'est le VRAI maybeFetch qui tourne, seul callUsage est bouchonne : c'est
-// la seule facon de prouver que force=true traverse bien les deux gardes.
 function stubUsage(h, sent) {
   h.ext.__test.setCallUsage(function () {
     sent.push(1);
@@ -108,7 +98,6 @@ test('maybeFetch(true) appelle l API malgre un cooldown interne et un cache disq
     h.ext.activate({ subscriptions: [] });
     await settle(h);
     await h.ext.__test.getToken();
-    // Cache disque tout frais pour ce compte, plus un cooldown interne futur.
     fs.writeFileSync(h.ext.__test.apiCacheFile(),
       JSON.stringify({ five: { pct: 1, reset: '' }, seven: null, ts: Date.now(), fetchingUntil: 0 }));
     h.ext.__test.state.setCooldownUntil(Date.now() + 600000, false);

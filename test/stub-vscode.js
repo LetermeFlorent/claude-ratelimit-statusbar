@@ -1,4 +1,3 @@
-// Faux module vscode pour les tests hors hote d'extension.
 const commands = {};
 const items = [];
 let config = {};

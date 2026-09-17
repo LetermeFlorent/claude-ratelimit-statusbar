@@ -2,10 +2,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-// Tout test qui appelle activate() doit recevoir ce home : sans lui, CRED
-// pointe sur le vrai ~/.claude/.credentials.json, l'extension y pose un
-// scrutateur toutes les deux secondes et le chemin d'appel peut atteindre le
-// reseau avec les credentials de la machine.
 function makeSandbox() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'crl-test-'));
   fs.mkdirSync(path.join(root, 'home', '.claude'), { recursive: true });

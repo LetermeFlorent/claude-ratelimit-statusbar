@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.1 - 2026-09-17
+
+- Fixed: on the Node 16 fallback path the OAuth token travelled in the `curl` command line, where the process table exposes it to every process running under the session. Headers are handed over on stdin with `-H @-` instead, so nothing sensitive reaches argv.
+- Fixed: a usage endpoint answering anything but 200 was retried at every poll interval, indefinitely. A failed call now arms an exponential backoff, thirty seconds doubling up to five minutes. Clicking a segment clears it, unlike a 429, which is the server's decision and stands.
+- Fixed: when a token refresh failed, the bars read `no credentials` even though the CLI, or another window, had already written a valid token to disk. The credentials file is read once more before giving up.
+- Fixed: the on-disk cache was rewritten in place, so a window closing mid-write left a truncated file that the next read threw away. It goes through a temporary file renamed over the target.
+- Added: an eight-second ceiling on every network call. Neither the usage call nor the token refresh had one, and a connection that never answered held the cycle open for as long as the operating system allowed.
+
 ## 0.6.0 - 2026-09-17
 
 - Fixed: clicking a segment to force a refresh did nothing beyond redrawing. The command reset the cooldown and called the refresh cycle, but the cycle went through a staleness check that swallowed the request whenever the current reading was younger than the poll interval, so no request ever left. The force flag now travels all the way down, and the render memoisation is reset so an identical reading still repaints.

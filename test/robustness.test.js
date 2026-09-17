@@ -114,10 +114,8 @@ test('le cache disque ne laisse aucun temporaire derriere lui', async function (
 test('un echec de renouvellement retombe sur le jeton que le CLI a ecrit', async function () {
   const { box, h } = boot();
   const realFetch = globalThis.fetch;
-  // Le renouvellement doit echouer sans toucher au reseau.
   globalThis.fetch = function () { return Promise.reject(new Error('hors ligne')); };
   try {
-    // Jeton expire, donc getToken passe par le renouvellement.
     fs.writeFileSync(box.credPath, JSON.stringify({
       organizationUuid: 'org-1111',
       claudeAiOauth: { accessToken: TOKEN, refreshToken: 'r-' + TOKEN, expiresAt: Date.now() - 1000 }
@@ -125,7 +123,6 @@ test('un echec de renouvellement retombe sur le jeton que le CLI a ecrit', async
     assert.strictEqual(await h.ext.__test.getToken(), null,
       'sans jeton neuf sur le disque, rien a servir');
 
-    // Une autre fenetre, ou le CLI, a gagne la course et mis le fichier a jour.
     fs.writeFileSync(box.credPath, JSON.stringify({
       organizationUuid: 'org-1111',
       claudeAiOauth: { accessToken: 'sk-ant-secret-token-0002', refreshToken: 'r2', expiresAt: Date.now() + 3600000 }
