@@ -140,8 +140,24 @@ function csSnapshot() {
   return { five: mk(rl.five_hour), seven: mk(rl.seven_day), ts: c.ts || 0 };
 }
 
+const NET_TIMEOUT = 8000;
+
+// Node ne pose aucune limite de duree sur fetch : face a un serveur qui accepte
+// la connexion puis ne repond plus, undici garde la main plusieurs minutes.
+// Pendant ce temps le verrou fetching reste arme et chaque clic de forcage part
+// dans pendingForce sans que rien ne bouge a l'ecran.
+//
+// AbortController et non AbortSignal.timeout, absent du Node 16 qu'embarquent
+// les VS Code que le champ engines annonce encore.
+function fetchWithTimeout(url, opts) {
+  const ac = new AbortController();
+  const t = setTimeout(function () { ac.abort(); }, NET_TIMEOUT);
+  return fetch(url, Object.assign({}, opts || {}, { signal: ac.signal }))
+    .finally(function () { clearTimeout(t); });
+}
+
 async function refreshToken(refresh) {
-  const r = await fetch(TOKEN_URL, {
+  const r = await fetchWithTimeout(TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ refresh_token: refresh, grant_type: 'refresh_token' })
@@ -162,28 +178,61 @@ async function getToken() {
   if (Date.now() < o.expiresAt - 60000) { mem.accessToken = o.accessToken; mem.expiresAt = o.expiresAt; return o.accessToken; }
   if (o.refreshToken) {
     try { const nt = await refreshToken(o.refreshToken); mem.accessToken = nt.accessToken; mem.expiresAt = nt.expiresAt; return nt.accessToken; }
-    catch (_) { return null; }
+    catch (_) { return await tokenFromFile(o); }
   }
   return null;
 }
 
+// Chaque fenetre VS Code a son propre hote d'extension et aucune ne reecrit
+// .credentials.json. A l'expiration, toutes echangent donc le meme
+// refresh_token et un serveur qui fait tourner ses jetons n'en honore qu'un :
+// les autres tombaient en "Pas de credentials Claude" jusqu'au prochain passage
+// du CLI. Le CLI, lui, met le fichier a jour ; le relire rattrape le jeton du
+// gagnant, quel qu'il soit.
+async function tokenFromFile(previous) {
+  const j = await readCredentials(true);
+  const o = j && j.claudeAiOauth;
+  if (!o || !o.accessToken || o.accessToken === previous.accessToken) return null;
+  if (Date.now() >= o.expiresAt - 60000) return null;
+  mem.accessToken = o.accessToken;
+  mem.expiresAt = o.expiresAt;
+  return o.accessToken;
+}
+
+// Les en-tetes passent par l'entree standard, pas par argv : la ligne de
+// commande d'un processus est lisible par n'importe quel programme de la
+// session, et le jeton OAuth y restait en clair le temps de l'appel.
+// curl lit un en-tete par ligne depuis -H @- depuis la 7.55, que Windows 10
+// embarque.
 function curlGet(url, headers) {
-  const args = ['-s', '-w', '\n__H:%{http_code}'];
-  for (const k in headers) { args.push('-H', k + ': ' + headers[k]); }
-  args.push(url);
+  const lines = [];
+  for (const k in headers) { lines.push(k + ': ' + headers[k]); }
   return new Promise(function (resolve) {
-    cp.execFile('curl', args, { encoding: 'utf8', timeout: 8000 }, function (_e, stdout) {
+    const done = function (stdout) {
       const out = stdout || '';
       const i = out.lastIndexOf('__H:');
       resolve({ status: i >= 0 ? parseInt(out.slice(i + 4), 10) : 0, body: i >= 0 ? out.slice(0, i) : out });
-    });
+    };
+    let child;
+    try {
+      child = cp.execFile('curl', ['-s', '-w', '\n__H:%{http_code}', '-H', '@-', url],
+        { encoding: 'utf8', timeout: NET_TIMEOUT },
+        function (_e, stdout) { done(stdout); });
+    } catch (_) { done(''); return; }
+    if (!child.stdin) { done(''); return; }
+    child.stdin.on('error', function () { /* curl absent, ou sorti avant d'avoir lu */ });
+    child.stdin.end(lines.join('\n') + '\n');
   });
 }
 
 async function callUsage(token) {
   const headers = { Authorization: 'Bearer ' + token, 'anthropic-beta': 'oauth-2025-04-20', 'Content-Type': 'application/json' };
+  // fetch global n'arrive qu'avec Node 18. Sur le Node 16 des VS Code couverts
+  // par le champ engines, l'appel jetait une ReferenceError a chaque cycle
+  // avant de tomber sur le repli.
+  if (typeof fetch !== 'function') return curlGet(USAGE_URL, headers);
   try {
-    const r = await fetch(USAGE_URL, { headers });
+    const r = await fetchWithTimeout(USAGE_URL, { headers });
     const body = await r.text();
     if (r.status === 403 && body.indexOf('Request not allowed') >= 0) return curlGet(USAGE_URL, headers);
     return { status: r.status, body };
@@ -209,7 +258,31 @@ const FORCE_MIN_INTERVAL = 8000;
 // ecrivant dans des items deja liberes.
 let disposed = false;
 
-function writeApiCache(o) { try { fs.writeFileSync(apiCacheFile(), JSON.stringify(o)); } catch (_) { } }
+// writeFileSync tronque puis reecrit. Une autre fenetre qui lit pendant ce
+// creux obtient un fichier vide, ne voit donc pas le verrou fetchingUntil et
+// part taper /usage a son tour : exactement ce que le verrou devait empecher,
+// avec un 429 sur le compte de l'utilisateur au bout. Le rename remplace le
+// fichier d'un bloc, sur NTFS comme sur ext4.
+function writeApiCache(o) {
+  const dest = apiCacheFile();
+  const tmp = dest + '.' + process.pid + '.tmp';
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(o));
+    fs.renameSync(tmp, dest);
+  } catch (_) {
+    try { fs.unlinkSync(tmp); } catch (_) { }
+  }
+}
+
+// Un 500, un DNS mort ou une coupure reseau ne declenchaient aucun recul :
+// seul le 429 comptait, et l'extension retapait toutes les 180 s sans fin. Le
+// recul est marque comme interne, donc un clic de forcage le jette, a la
+// difference de celui qu'impose le serveur.
+function backoffLocal() {
+  failStreak++;
+  cooldownUntil = Date.now() + Math.min(300000, 30000 * Math.pow(2, failStreak - 1));
+  cooldownIs429 = false;
+}
 
 // Cache herite de la 0.5.0, sans suffixe de compte : il peut contenir les
 // chiffres d'un autre compte et plus personne ne l'ecrit.
@@ -262,7 +335,7 @@ async function maybeFetch(force, replay) {
     if (!tok) { apiStatus = { state: 'nocreds', code: 0, msg: CRED }; render(); return; }
     const r = await usageCaller(tok);
     if (r.status === 429) { failStreak++; const back = Math.min(600000, 60000 * Math.pow(2, failStreak - 1)) + Math.floor(Math.random() * failStreak * 5000); cooldownUntil = Date.now() + back; cooldownIs429 = true; apiStatus = { state: 'cooldown', code: 429, msg: 'retry ' + Math.round(back / 1000) + 's' }; render(); return; }
-    if (r.status !== 200) { apiStatus = { state: 'http', code: r.status, msg: (r.body || '').slice(0, 120) }; render(); return; }
+    if (r.status !== 200) { backoffLocal(); apiStatus = { state: 'http', code: r.status, msg: (r.body || '').slice(0, 120) }; render(); return; }
     const d = JSON.parse(r.body);
     const mk = function (x) { return x ? { pct: Math.round(x.utilization), reset: fmtDur(x.resets_at) } : null; };
     failStreak = 0;
@@ -271,7 +344,7 @@ async function maybeFetch(force, replay) {
     apiStatus = { state: 'ok', code: 200, msg: '' };
     writeApiCache({ five: apiSnap.five, seven: apiSnap.seven, ts: apiSnap.ts, fetchingUntil: 0 });
     render();
-  } catch (e) { apiStatus = { state: 'err', code: 0, msg: String((e && e.message) || e) }; render(); }
+  } catch (e) { backoffLocal(); apiStatus = { state: 'err', code: 0, msg: String((e && e.message) || e) }; render(); }
   finally {
     fetching = false;
     if (pendingForce && !disposed) { pendingForce = false; await maybeFetch(true, true); }
@@ -517,6 +590,9 @@ function deactivate() { disposed = true; clearTimer(); unwatchCredentials(); }
 // deactivate, mais les fonctions internes n'ont aucun autre point d'entree.
 const __test = {
   getToken,
+  tokenFromFile,
+  curlGet,
+  writeApiCache,
   maybeFetch,
   fire,
   render,
@@ -538,6 +614,8 @@ const __test = {
     setApiSnap(v) { apiSnap = v; },
     getApiStatus() { return apiStatus; },
     getCooldownUntil() { return cooldownUntil; },
+    isCooldown429() { return cooldownIs429; },
+    getFailStreak() { return failStreak; },
     setCooldownUntil(v, from429) { cooldownUntil = v; cooldownIs429 = from429 === true; },
     setLastFetch(v) { lastFetch = v; },
     setLastForce(v) { lastForce = v; },
