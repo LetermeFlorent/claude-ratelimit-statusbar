@@ -328,4 +328,22 @@ function activate(context) {
 
 function deactivate() { clearTimeout(timer); }
 
-module.exports = { activate, deactivate };
+// Surface reservee aux tests : l'hote d'extension n'appelle que activate et
+// deactivate, mais les fonctions internes n'ont aucun autre point d'entree.
+const __test = {
+  getToken,
+  maybeFetch,
+  fire,
+  render,
+  csCacheFile,
+  state: {
+    mem,
+    getApiSnap() { return apiSnap; },
+    setApiSnap(v) { apiSnap = v; },
+    getApiStatus() { return apiStatus; },
+    setCooldownUntil(v) { cooldownUntil = v; },
+    setLastFetch(v) { lastFetch = v; }
+  }
+};
+
+module.exports = { activate, deactivate, __test };
