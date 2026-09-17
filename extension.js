@@ -3,6 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const cp = require('child_process');
+const crypto = require('crypto');
 
 const FULL = '$(cs-bar-full)';
 const EMPTY = '$(cs-bar-empty)';
@@ -11,7 +12,22 @@ const CRED = path.join(os.homedir(), '.claude', '.credentials.json');
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const TOKEN_URL = 'https://console.anthropic.com/v1/oauth/token';
 const API_MIN_INTERVAL = 55000;
-const API_CACHE = path.join(os.tmpdir(), 'claude-ratelimit-api-cache.json');
+const API_CACHE_PREFIX = 'claude-ratelimit-api-cache';
+
+const mem = { accessToken: null, expiresAt: 0, account: null };
+
+// Le cache disque etait un chemin unique, donc partage par tous les comptes :
+// apres un changement de compte, le snapshot du precedent ressortait pendant
+// tout un intervalle. La cle est un hachage tronque, jamais le jeton lui-meme.
+function accountKey(oauth) {
+  if (!oauth || !oauth.accessToken) return null;
+  return crypto.createHash('sha256').update(String(oauth.accessToken)).digest('hex').slice(0, 12);
+}
+
+function apiCacheFile() {
+  const k = mem.account;
+  return path.join(os.tmpdir(), API_CACHE_PREFIX + (k ? '-' + k : '') + '.json');
+}
 
 function cfg() { return vscode.workspace.getConfiguration('claudeRate'); }
 
@@ -84,8 +100,6 @@ function csSnapshot() {
   return { five: mk(rl.five_hour), seven: mk(rl.seven_day), ts: c.ts || 0 };
 }
 
-const mem = { accessToken: null, expiresAt: 0 };
-
 async function refreshToken(refresh) {
   const r = await fetch(TOKEN_URL, {
     method: 'POST',
@@ -98,9 +112,12 @@ async function refreshToken(refresh) {
 }
 
 async function getToken() {
-  if (mem.accessToken && Date.now() < mem.expiresAt - 60000) return mem.accessToken;
   const j = await readCredentials();
   const o = j && j.claudeAiOauth;
+  // Relire avant de servir le cache memoire : c'est la seule facon de voir un
+  // changement de compte, le jeton precedent restant valide des heures.
+  onAccountChanged(accountKey(o));
+  if (mem.accessToken && Date.now() < mem.expiresAt - 60000) return mem.accessToken;
   if (!o || !o.accessToken) return null;
   if (Date.now() < o.expiresAt - 60000) { mem.accessToken = o.accessToken; mem.expiresAt = o.expiresAt; return o.accessToken; }
   if (o.refreshToken) {
@@ -137,14 +154,14 @@ let apiSnap = null;
 let apiStatus = { state: 'init', code: 0, msg: '' };
 let cooldownUntil = 0, lastFetch = 0, fetching = false, failStreak = 0;
 
-function writeApiCache(o) { try { fs.writeFileSync(API_CACHE, JSON.stringify(o)); } catch (_) { } }
+function writeApiCache(o) { try { fs.writeFileSync(apiCacheFile(), JSON.stringify(o)); } catch (_) { } }
 
 async function maybeFetch(force) {
   const now = Date.now();
   if (fetching) return;
   if (!force && (now < cooldownUntil || now - lastFetch < API_MIN_INTERVAL)) return;
   const iv = Math.max(30, Number(cfg().get('apiIntervalSeconds')) || 180) * 1000;
-  const disk = readJson(API_CACHE);
+  const disk = readJson(apiCacheFile());
   if (!force && disk && disk.ts && now - disk.ts < iv) {
     apiSnap = { five: disk.five, seven: disk.seven, ts: disk.ts };
     apiStatus = { state: 'ok', code: 200, msg: '' };
@@ -180,6 +197,19 @@ let timer, lastKey = '', lastDrawKey = '';
 // forcage demande a la main, il faut redessiner meme a chiffres identiques,
 // sinon le clic n'a aucun effet visible et passe pour mort.
 function forceRedraw() { lastDrawKey = ''; lastKey = ''; }
+
+// Un jeton OAuth Claude vit plusieurs heures. Sans cette comparaison, changer
+// de compte laissait l'extension interroger /usage avec l'ancien jeton et
+// afficher des chiffres justes mais attribues au mauvais compte.
+function onAccountChanged(key) {
+  if (key === mem.account) return false;
+  mem.account = key;
+  mem.accessToken = null;
+  mem.expiresAt = 0;
+  apiSnap = null;
+  forceRedraw();
+  return true;
+}
 
 function baseIntervalMs() {
   return Math.max(30, Number(cfg().get('apiIntervalSeconds')) || 180) * 1000;
@@ -346,6 +376,9 @@ const __test = {
   fire,
   render,
   csCacheFile,
+  accountKey,
+  apiCacheFile,
+  onAccountChanged,
   state: {
     mem,
     getApiSnap() { return apiSnap; },
