@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0 - 2026-09-17
+
+- Fixed: clicking a segment to force a refresh did nothing beyond redrawing. The command reset the cooldown and called the refresh cycle, but the cycle went through a staleness check that swallowed the request whenever the current reading was younger than the poll interval, so no request ever left. The force flag now travels all the way down, and the render memoisation is reset so an identical reading still repaints.
+- Fixed: switching Claude accounts left the bars showing the previous account. An OAuth token lives for hours and the extension kept serving the one it held in memory without ever re-reading `~/.claude/.credentials.json`. Credentials are now re-read on every attempted call, and a changed account drops the in-memory token and the stored reading.
+- Fixed: the on-disk cache was a single path shared by every account, so one account's reading resurfaced under another for the length of a poll interval. The filename now carries a truncated hash of a stable account identifier, so a routine token rotation is no longer mistaken for an account switch. The unsuffixed 0.5.0 cache file is deleted on first run.
+- Fixed: a refresh cycle still in flight could rearm its timer after the extension was deactivated, leaving it polling the usage endpoint and writing into disposed status bar items after a window reload.
+- Changed: forcing a refresh no longer discards a server-imposed 429 backoff, and two forced refreshes are spaced by at least eight seconds. A click landing during a call in flight is replayed once that call ends instead of being dropped.
+- Fixed: the credentials file is replaced atomically, and the watcher fires during that replacement. A torn read is now retried before the extension concludes there are no credentials.
+- Added: `~/.claude/.credentials.json` is watched, so an account switch shows up within a couple of seconds instead of waiting for the next cycle. Polling rather than `fs.watch`, which loses the event when the file is replaced atomically.
+- Changed: on macOS only the keychain fallback is memoised, for a minute. It spawns `security` with a five-second timeout, and re-reading credentials every cycle would otherwise pay that price.
+- Fixed: the padding character was a plain space while the comment claimed a figure space, so readings never lined up as intended.
+
 ## 0.5.0 - 2026-09-04
 
 - Changed: the status icon is gone. A spinner, a clock or a warning triangle said nothing the bars were not already saying by going grey or turning orange, and every segment was already clickable to force a refresh.

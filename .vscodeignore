@@ -3,3 +3,6 @@
 .vscodeignore
 *.vsix
 media/**
+test/**
+docs/**
+.superpowers/**

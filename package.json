@@ -2,7 +2,7 @@
 	"name": "claude-rate-limit-statusbar",
 	"displayName": "Claude Code Rate Limit Status Bar",
 	"description": "Unofficial status bar display of your Claude usage limits (5-hour and 7-day windows) as real coloured progress bars, with time left before each reset.",
-  "version": "0.5.0",
+  "version": "0.6.0",
 	"publisher": "letermeflorent",
 	"license": "MIT",
 	"icon": "icon.png",
@@ -31,6 +31,9 @@
 		"onStartupFinished"
 	],
 	"main": "./extension.js",
+	"scripts": {
+		"test": "node --test \"test/*.test.js\""
+	},
 	"extensionKind": [
 		"ui"
 	],

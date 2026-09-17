@@ -3,6 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const cp = require('child_process');
+const crypto = require('crypto');
 
 const FULL = '$(cs-bar-full)';
 const EMPTY = '$(cs-bar-empty)';
@@ -11,7 +12,49 @@ const CRED = path.join(os.homedir(), '.claude', '.credentials.json');
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const TOKEN_URL = 'https://console.anthropic.com/v1/oauth/token';
 const API_MIN_INTERVAL = 55000;
-const API_CACHE = path.join(os.tmpdir(), 'claude-ratelimit-api-cache.json');
+const API_CACHE_PREFIX = 'claude-ratelimit-api-cache';
+
+const mem = { accessToken: null, expiresAt: 0, account: null };
+
+// Champs qui identifient le compte et ne bougent pas quand le jeton tourne.
+// L'ordre compte : le premier present gagne. Les noms varient selon la version
+// de Claude Code, d'ou la liste plutot qu'un champ unique.
+const STABLE_ID_FIELDS = ['organizationUuid', 'accountUuid', 'account_uuid', 'accountId', 'emailAddress', 'email'];
+
+function stableId(cred) {
+  const sources = [cred, cred.claudeAiOauth, cred.account, cred.claudeAiOauth && cred.claudeAiOauth.account];
+  for (const s of sources) {
+    if (!s || typeof s !== 'object') continue;
+    for (const f of STABLE_ID_FIELDS) {
+      const v = s[f];
+      if (v && typeof v === 'string') return f + ':' + v;
+    }
+  }
+  return null;
+}
+
+// Le cache disque etait un chemin unique, donc partage par tous les comptes :
+// apres un changement de compte, le snapshot du precedent ressortait pendant
+// tout un intervalle. La cle est un hachage tronque, jamais la valeur en clair.
+//
+// Hacher l'accessToken serait faux : il tourne toutes les quelques heures pour
+// le MEME compte, et chaque rotation passerait alors pour un changement de
+// compte (barre en "--", backoff 429 abandonne, fichier de cache orphelin de
+// plus dans tmp). On prend donc un identifiant stable des credentials, et on ne
+// retombe sur le jeton que si aucun n'est present.
+function accountKey(cred) {
+  if (!cred || typeof cred !== 'object') return null;
+  const id = stableId(cred);
+  if (id) return crypto.createHash('sha256').update(id).digest('hex').slice(0, 12);
+  const oauth = cred.claudeAiOauth || cred;
+  if (!oauth || !oauth.accessToken) return null;
+  return crypto.createHash('sha256').update(String(oauth.accessToken)).digest('hex').slice(0, 12);
+}
+
+function apiCacheFile() {
+  const k = mem.account;
+  return path.join(os.tmpdir(), API_CACHE_PREFIX + (k ? '-' + k : '') + '.json');
+}
 
 function cfg() { return vscode.workspace.getConfiguration('claudeRate'); }
 
@@ -53,8 +96,21 @@ function readKeychain() {
   });
 }
 
-async function readCredentials() {
-  return readJson(CRED) || await readKeychain();
+const keychainMem = { value: null, ts: 0 };
+const KEYCHAIN_TTL = 60000;
+
+// Le fichier est relu a chaque fois, c'est quelques centaines d'octets. Le
+// repli trousseau lance un processus externe avec un delai d'attente de cinq
+// secondes : lui seul est memoise.
+async function readCredentials(force) {
+  const fromFile = readJson(CRED);
+  if (fromFile) return fromFile;
+  const now = Date.now();
+  if (!force && keychainMem.value && now - keychainMem.ts < KEYCHAIN_TTL) return keychainMem.value;
+  const k = await readKeychain();
+  keychainMem.value = k;
+  keychainMem.ts = now;
+  return k;
 }
 
 function colorFor(pct) {
@@ -84,8 +140,6 @@ function csSnapshot() {
   return { five: mk(rl.five_hour), seven: mk(rl.seven_day), ts: c.ts || 0 };
 }
 
-const mem = { accessToken: null, expiresAt: 0 };
-
 async function refreshToken(refresh) {
   const r = await fetch(TOKEN_URL, {
     method: 'POST',
@@ -98,9 +152,12 @@ async function refreshToken(refresh) {
 }
 
 async function getToken() {
-  if (mem.accessToken && Date.now() < mem.expiresAt - 60000) return mem.accessToken;
   const j = await readCredentials();
   const o = j && j.claudeAiOauth;
+  // Relire avant de servir le cache memoire : c'est la seule facon de voir un
+  // changement de compte, le jeton precedent restant valide des heures.
+  onAccountChanged(accountKey(j));
+  if (mem.accessToken && Date.now() < mem.expiresAt - 60000) return mem.accessToken;
   if (!o || !o.accessToken) return null;
   if (Date.now() < o.expiresAt - 60000) { mem.accessToken = o.accessToken; mem.expiresAt = o.expiresAt; return o.accessToken; }
   if (o.refreshToken) {
@@ -133,48 +190,158 @@ async function callUsage(token) {
   } catch (_) { return curlGet(USAGE_URL, headers); }
 }
 
+// Meme raison que fetcher : la production garde son propre lien vers
+// callUsage, les tests le remplacent sans passer par module.exports.
+let usageCaller = callUsage;
+
 let apiSnap = null;
 let apiStatus = { state: 'init', code: 0, msg: '' };
 let cooldownUntil = 0, lastFetch = 0, fetching = false, failStreak = 0;
+// Un 429 vient du serveur : le clic de forcage n'a pas le droit de le jeter,
+// contrairement au delai que l'extension s'impose elle-meme.
+let cooldownIs429 = false;
+let lastForce = 0, pendingForce = false;
+const FORCE_MIN_INTERVAL = 8000;
 
-function writeApiCache(o) { try { fs.writeFileSync(API_CACHE, JSON.stringify(o)); } catch (_) { } }
+// Pose par deactivate et par le dispose de la subscription. Un fire en vol dure
+// jusqu'a huit secondes avec le repli curl : sans ce drapeau il rearme son
+// timer apres la desactivation et l'extension sonde /usage indefiniment, en
+// ecrivant dans des items deja liberes.
+let disposed = false;
 
-async function maybeFetch(force) {
+function writeApiCache(o) { try { fs.writeFileSync(apiCacheFile(), JSON.stringify(o)); } catch (_) { } }
+
+// Cache herite de la 0.5.0, sans suffixe de compte : il peut contenir les
+// chiffres d'un autre compte et plus personne ne l'ecrit.
+let legacyPurged = false;
+
+function purgeLegacyCache() {
+  if (legacyPurged || !mem.account) return;
+  legacyPurged = true;
+  try { fs.unlinkSync(path.join(os.tmpdir(), API_CACHE_PREFIX + '.json')); } catch (_) { }
+}
+
+// apiCacheFile() depend de mem.account, que seul un passage par les credentials
+// renseigne. Au demarrage il vaut null, donc sans cette resolution le premier
+// cycle lisait le fichier sans suffixe avant meme d'atteindre getToken.
+async function resolveAccount() {
+  const j = await readCredentials();
+  onAccountChanged(accountKey(j));
+  purgeLegacyCache();
+}
+
+async function maybeFetch(force, replay) {
+  if (disposed) return;
   const now = Date.now();
-  if (fetching) return;
+  // Le backoff 429 tient meme sur un rejeu : c'est le serveur qui l'impose.
+  if (force && cooldownIs429 && now < cooldownUntil) return;
+  // Un clic pendant un appel en vol ne doit pas se perdre : il est rejoue dans
+  // le finally plutot que d'echouer en silence.
+  if (fetching) { if (force) pendingForce = true; return; }
+  if (force && !replay && now - lastForce < FORCE_MIN_INTERVAL) return;
   if (!force && (now < cooldownUntil || now - lastFetch < API_MIN_INTERVAL)) return;
-  const iv = Math.max(30, Number(cfg().get('apiIntervalSeconds')) || 180) * 1000;
-  const disk = readJson(API_CACHE);
-  if (!force && disk && disk.ts && now - disk.ts < iv) {
-    apiSnap = { five: disk.five, seven: disk.seven, ts: disk.ts };
-    apiStatus = { state: 'ok', code: 200, msg: '' };
-    return;
-  }
-  if (!force && disk && disk.fetchingUntil && disk.fetchingUntil > now) {
-    if (disk.ts) apiSnap = { five: disk.five, seven: disk.seven, ts: disk.ts };
-    return;
-  }
-  fetching = true; lastFetch = now;
-  writeApiCache(Object.assign({}, disk || {}, { fetchingUntil: now + 8000 }));
+  fetching = true;
+  if (force) lastForce = now;
   try {
+    await resolveAccount();
+    if (disposed) return;
+    const iv = Math.max(30, Number(cfg().get('apiIntervalSeconds')) || 180) * 1000;
+    const disk = readJson(apiCacheFile());
+    if (!force && disk && disk.ts && now - disk.ts < iv) {
+      apiSnap = { five: disk.five, seven: disk.seven, ts: disk.ts };
+      apiStatus = { state: 'ok', code: 200, msg: '' };
+      return;
+    }
+    if (!force && disk && disk.fetchingUntil && disk.fetchingUntil > now) {
+      if (disk.ts) apiSnap = { five: disk.five, seven: disk.seven, ts: disk.ts };
+      return;
+    }
+    lastFetch = now;
+    writeApiCache(Object.assign({}, disk || {}, { fetchingUntil: now + 8000 }));
     const tok = await getToken();
     if (!tok) { apiStatus = { state: 'nocreds', code: 0, msg: CRED }; render(); return; }
-    const r = await callUsage(tok);
-    if (r.status === 429) { failStreak++; const back = Math.min(600000, 60000 * Math.pow(2, failStreak - 1)) + Math.floor(Math.random() * failStreak * 5000); cooldownUntil = Date.now() + back; apiStatus = { state: 'cooldown', code: 429, msg: 'retry ' + Math.round(back / 1000) + 's' }; render(); return; }
+    const r = await usageCaller(tok);
+    if (r.status === 429) { failStreak++; const back = Math.min(600000, 60000 * Math.pow(2, failStreak - 1)) + Math.floor(Math.random() * failStreak * 5000); cooldownUntil = Date.now() + back; cooldownIs429 = true; apiStatus = { state: 'cooldown', code: 429, msg: 'retry ' + Math.round(back / 1000) + 's' }; render(); return; }
     if (r.status !== 200) { apiStatus = { state: 'http', code: r.status, msg: (r.body || '').slice(0, 120) }; render(); return; }
     const d = JSON.parse(r.body);
     const mk = function (x) { return x ? { pct: Math.round(x.utilization), reset: fmtDur(x.resets_at) } : null; };
     failStreak = 0;
+    cooldownIs429 = false;
     apiSnap = { five: mk(d.five_hour), seven: mk(d.seven_day), ts: Date.now() };
     apiStatus = { state: 'ok', code: 200, msg: '' };
     writeApiCache({ five: apiSnap.five, seven: apiSnap.seven, ts: apiSnap.ts, fetchingUntil: 0 });
     render();
   } catch (e) { apiStatus = { state: 'err', code: 0, msg: String((e && e.message) || e) }; render(); }
-  finally { fetching = false; }
+  finally {
+    fetching = false;
+    if (pendingForce && !disposed) { pendingForce = false; await maybeFetch(true, true); }
+  }
 }
 
 const it = {};
 let timer, lastKey = '', lastDrawKey = '';
+
+// render() memoise son dernier dessin et sort si rien n'a change. Apres un
+// forcage demande a la main, il faut redessiner meme a chiffres identiques,
+// sinon le clic n'a aucun effet visible et passe pour mort.
+function forceRedraw() { lastDrawKey = ''; lastKey = ''; }
+
+// Un jeton OAuth Claude vit plusieurs heures. Sans cette comparaison, changer
+// de compte laissait l'extension interroger /usage avec l'ancien jeton et
+// afficher des chiffres justes mais attribues au mauvais compte.
+function onAccountChanged(key) {
+  if (key === mem.account) return false;
+  mem.account = key;
+  mem.accessToken = null;
+  mem.expiresAt = 0;
+  apiSnap = null;
+  forceRedraw();
+  return true;
+}
+
+let watching = false;
+
+const TORN_READ_RETRY_MS = 200;
+
+function delay(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+async function credentialsChanged() {
+  if (disposed) return;
+  let key = accountKey(await readCredentials(true));
+  // Claude Code remplace le fichier de facon atomique, et c'est exactement ce
+  // remplacement que watchFile signale : la lecture peut tomber sur un fichier
+  // dechire, readJson rend null, et une cle nulle passerait pour une
+  // deconnexion ("Pas de credentials Claude") jusqu'au cycle suivant.
+  if (key === null && mem.account !== null) {
+    await delay(TORN_READ_RETRY_MS);
+    if (disposed) return;
+    key = accountKey(await readCredentials(true));
+  }
+  if (!onAccountChanged(key)) return;
+  cooldownUntil = 0;
+  cooldownIs429 = false;
+  lastFetch = 0;
+  failStreak = 0;
+  await fire(true);
+}
+
+// fs.watch perd l'evenement quand le fichier est remplace de facon atomique,
+// ce que fait Claude Code a chaque ecriture, et le descripteur suit alors
+// l'ancien fichier. fs.watchFile scrute et survit au remplacement.
+function watchCredentials() {
+  if (watching) return;
+  watching = true;
+  fs.watchFile(CRED, { interval: 2000 }, function (cur, prev) {
+    if (cur.mtimeMs === prev.mtimeMs && cur.size === prev.size) return;
+    credentialsChanged();
+  });
+}
+
+function unwatchCredentials() {
+  if (!watching) return;
+  watching = false;
+  fs.unwatchFile(CRED);
+}
 
 function baseIntervalMs() {
   return Math.max(30, Number(cfg().get('apiIntervalSeconds')) || 180) * 1000;
@@ -187,24 +354,32 @@ function jitterMs() {
   return Math.floor((lo + Math.random() * (hi - lo)) * 1000);
 }
 
+function clearTimer() { clearTimeout(timer); timer = undefined; }
+
 function scheduleNext() {
-  clearTimeout(timer);
+  clearTimer();
+  if (disposed) return;
   // Fenetre en arriere-plan : on espace sans couper, Claude Code consomme aussi hors focus.
   const idle = vscode.window.state && vscode.window.state.focused === false;
   const mult = idle ? Math.max(1, Number(cfg().get('idleMultiplier')) || 1) : 1;
   timer = setTimeout(fire, baseIntervalMs() * mult + jitterMs());
 }
 
-function maybeFetchIfStale() {
-  if (!apiSnap) return maybeFetch(false);
-  if (Date.now() - apiSnap.ts > baseIntervalMs()) return maybeFetch(false);
+// Indirection interne : la production ne passe jamais par module.exports, que
+// n'importe qui peut reecrire. Les tests remplacent explicitement fetcher.
+let fetcher = maybeFetch;
+
+function maybeFetchIfStale(force) {
+  if (force) return fetcher(true);
+  if (!apiSnap) return fetcher(false);
+  if (Date.now() - apiSnap.ts > baseIntervalMs()) return fetcher(false);
   return Promise.resolve();
 }
 
-async function fire() {
+async function fire(force) {
   try {
     if (cfg().get('apiFallback') !== false) {
-      await maybeFetchIfStale();
+      await maybeFetchIfStale(force === true);
     }
   } finally {
     render();
@@ -228,7 +403,7 @@ function seg(item, text, color) {
 // U+2007 FIGURE SPACE a la chasse d'un chiffre : sans lui, passer de "9%" a
 // "100%" ou perdre le compte a rebours elargit l'item et decale tout ce qui
 // suit dans la barre d'etat.
-const PAD = ' ';
+const PAD = '\u2007';
 
 function padTo(text, width) {
   const s = String(text);
@@ -275,6 +450,7 @@ function setStatus(src, next) {
 }
 
 function render() {
+  if (disposed || !it.l5) return;
   const w = Math.max(4, Math.min(20, Number(cfg().get('barWidth')) || 8));
   const staleMs = Math.max(10, Number(cfg().get('staleSeconds')) || 300) * 1000;
 
@@ -308,6 +484,7 @@ function render() {
 }
 
 function activate(context) {
+  disposed = false;
   const mk = function (prio) {
     const s = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, prio);
     context.subscriptions.push(s);
@@ -315,17 +492,59 @@ function activate(context) {
   };
   it.l5 = mk(106); it.b5 = mk(105); it.v5 = mk(104);
   it.l7 = mk(103); it.b7 = mk(102); it.v7 = mk(101);
-  context.subscriptions.push(vscode.commands.registerCommand('claudeRate.refresh', function () { cooldownUntil = 0; lastFetch = 0; failStreak = 0; fire(); }));
+  context.subscriptions.push(vscode.commands.registerCommand('claudeRate.refresh', function () {
+    // cooldownUntil n'est remis a zero que s'il vient du delai interne. Celui
+    // d'un 429 est impose par le serveur : le jeter fait retaper aussitot.
+    if (!cooldownIs429) { cooldownUntil = 0; }
+    lastFetch = 0; failStreak = 0;
+    forceRedraw();
+    return fire(true);
+  }));
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(function (e) {
     if (e.affectsConfiguration('claudeRate')) { render(); scheduleNext(); }
   }));
   context.subscriptions.push(vscode.window.onDidChangeWindowState(function (e) {
     if (e.focused) fire();
   }));
-  context.subscriptions.push({ dispose: function () { clearTimeout(timer); } });
+  watchCredentials();
+  context.subscriptions.push({ dispose: function () { disposed = true; clearTimer(); unwatchCredentials(); } });
   fire();
 }
 
-function deactivate() { clearTimeout(timer); }
+function deactivate() { disposed = true; clearTimer(); unwatchCredentials(); }
 
-module.exports = { activate, deactivate };
+// Surface reservee aux tests : l'hote d'extension n'appelle que activate et
+// deactivate, mais les fonctions internes n'ont aucun autre point d'entree.
+const __test = {
+  getToken,
+  maybeFetch,
+  fire,
+  render,
+  csCacheFile,
+  accountKey,
+  apiCacheFile,
+  onAccountChanged,
+  watchCredentials,
+  unwatchCredentials,
+  credentialsChanged,
+  readCredentials,
+  stableId,
+  setFetcher(fn) { fetcher = fn || maybeFetch; },
+  setCallUsage(fn) { usageCaller = fn || callUsage; },
+  PAD,
+  state: {
+    mem,
+    getApiSnap() { return apiSnap; },
+    setApiSnap(v) { apiSnap = v; },
+    getApiStatus() { return apiStatus; },
+    getCooldownUntil() { return cooldownUntil; },
+    setCooldownUntil(v, from429) { cooldownUntil = v; cooldownIs429 = from429 === true; },
+    setLastFetch(v) { lastFetch = v; },
+    setLastForce(v) { lastForce = v; },
+    getTimer() { return timer; },
+    isFetching() { return fetching; },
+    isDisposed() { return disposed; }
+  }
+};
+
+module.exports = { activate, deactivate, __test };
