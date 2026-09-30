@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2 - 2026-09-30
+
+- Fixed: connected to a server (Remote-SSH, WSL, container) the extension runs on the local machine and only looked for the credentials there, so the bars read `no credentials` when Claude Code was signed in on the server. The file is now read from the server as a fallback, at the home directory deduced from the opened folder, or at the path given by `claudeRate.remoteCredentialsPath`.
+
 ## 0.6.1 - 2026-09-17
 
 - Fixed: on the Node 16 fallback path the OAuth token travelled in the `curl` command line, where the process table exposes it to every process running under the session. Headers are handed over on stdin with `-H @-` instead, so nothing sensitive reaches argv.

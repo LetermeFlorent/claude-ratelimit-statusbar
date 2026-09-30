@@ -201,6 +201,24 @@ test('le fichier de credentials prime toujours sur le cache trousseau', async fu
   } finally { h.restore(); box.cleanup(); }
 });
 
+test('en connexion distante, les credentials du serveur sont lus quand ceux du PC manquent', async function () {
+  const box = makeSandbox();
+  const h = loadExtension({ config: {}, homedir: box.home, tmpdir: box.tmp });
+  const stub = require('./stub-vscode.js');
+  try {
+    const asked = [];
+    stub.env.remoteName = 'ssh-remote';
+    stub.workspace.workspaceFolders = [{ uri: { scheme: 'vscode-remote', path: '/home/claude/projet', with(o) { return Object.assign({ scheme: 'vscode-remote' }, o); } } }];
+    stub.workspace.fs.readFile = function (uri) {
+      asked.push(uri.path);
+      return Promise.resolve(Buffer.from(JSON.stringify({ claudeAiOauth: { accessToken: 'sk-ant-remote0000' } })));
+    };
+    const c = await h.ext.__test.readCredentials();
+    assert.strictEqual(c.claudeAiOauth.accessToken, 'sk-ant-remote0000');
+    assert.deepStrictEqual(asked, ['/home/claude/.claude/.credentials.json']);
+  } finally { h.restore(); box.cleanup(); }
+});
+
 test('activate n ecrit jamais dans le vrai home', function () {
   const box = makeSandbox();
   const h = loadExtension({ config: { apiFallback: false, barWidth: 8 }, homedir: box.home, tmpdir: box.tmp });

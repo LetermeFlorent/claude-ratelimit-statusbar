@@ -25,7 +25,10 @@ function createStatusBarItem(alignment, priority) {
 module.exports = {
   StatusBarAlignment: { Right: 2, Left: 1 },
   MarkdownString,
+  env: { remoteName: undefined },
   workspace: {
+    workspaceFolders: undefined,
+    fs: { readFile() { return Promise.reject(new Error('no remote')); } },
     getConfiguration() {
       return { get(key) { return config[key]; } };
     },
@@ -48,6 +51,9 @@ module.exports = {
     items.length = 0;
     config = {};
     focused = true;
+    module.exports.env.remoteName = undefined;
+    module.exports.workspace.workspaceFolders = undefined;
+    module.exports.workspace.fs.readFile = function () { return Promise.reject(new Error('no remote')); };
     configHandlers.length = 0;
     windowStateHandlers.length = 0;
   }

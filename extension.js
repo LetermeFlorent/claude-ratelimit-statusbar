@@ -85,8 +85,27 @@ function readKeychain() {
 const keychainMem = { value: null, ts: 0 };
 const KEYCHAIN_TTL = 60000;
 
+function remoteCredentialsUri() {
+  const folders = vscode.workspace.workspaceFolders;
+  const base = folders && folders[0] && folders[0].uri;
+  if (!vscode.env.remoteName || !base || base.scheme === 'file') return null;
+  const custom = String(cfg().get('remoteCredentialsPath') || '').trim();
+  const home = /^\/(?:home\/[^/]+|root)(?=\/|$)/.exec(base.path);
+  const target = custom || (home && home[0] + '/.claude/.credentials.json');
+  return target ? base.with({ path: target }) : null;
+}
+
+async function readRemoteCredentials() {
+  const uri = remoteCredentialsUri();
+  if (!uri) return null;
+  try {
+    const bytes = await vscode.workspace.fs.readFile(uri);
+    return JSON.parse(Buffer.from(bytes).toString('utf8').replace(/^\uFEFF/, ''));
+  } catch (_) { return null; }
+}
+
 async function readCredentials(force) {
-  const fromFile = readJson(CRED);
+  const fromFile = readJson(CRED) || await readRemoteCredentials();
   if (fromFile) return fromFile;
   const now = Date.now();
   if (!force && keychainMem.value && now - keychainMem.ts < KEYCHAIN_TTL) return keychainMem.value;

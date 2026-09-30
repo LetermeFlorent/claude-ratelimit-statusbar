@@ -2,7 +2,7 @@
 	"name": "claude-rate-limit-statusbar",
 	"displayName": "Claude Code Rate Limit Status Bar",
 	"description": "Unofficial status bar display of your Claude usage limits (5-hour and 7-day windows) as real coloured progress bars, with time left before each reset.",
-  "version": "0.6.1",
+  "version": "0.6.2",
 	"publisher": "letermeflorent",
 	"license": "MIT",
 	"icon": "icon.png",
@@ -97,6 +97,11 @@
 					"type": "boolean",
 					"default": true,
 					"description": "Interroger l'API /usage (>=1/min max) comme source fiable ; repli sur le cache CLI si desactive."
+				},
+				"claudeRate.remoteCredentialsPath": {
+					"type": "string",
+					"default": "",
+					"description": "Chemin absolu de .credentials.json sur le serveur en connexion distante (vide = deduit du dossier ouvert, /home/<utilisateur>/.claude/.credentials.json)."
 				},
 				"claudeRate.cachePath": {
 					"type": "string",
