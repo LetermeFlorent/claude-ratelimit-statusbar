@@ -201,21 +201,113 @@ test('le fichier de credentials prime toujours sur le cache trousseau', async fu
   } finally { h.restore(); box.cleanup(); }
 });
 
-test('en connexion distante, les credentials du serveur sont lus quand ceux du PC manquent', async function () {
+function connectToServer(stub, answer) {
+  const asked = [];
+  stub.env.remoteName = 'ssh-remote';
+  const uri = (path) => ({ scheme: 'vscode-remote', path, with(o) { return uri(o.path); } });
+  stub.workspace.workspaceFolders = [{ uri: uri('/home/claude/projet') }];
+  stub.workspace.fs.readFile = function (uri) {
+    asked.push(uri.path);
+    return answer();
+  };
+  return asked;
+}
+
+const serverCreds = (token, expiresAt) => () => Promise.resolve(Buffer.from(JSON.stringify({
+  claudeAiOauth: { accessToken: token, refreshToken: 'r-' + token, expiresAt: expiresAt || Date.now() + 3600000 }
+})));
+
+test('en connexion distante, les credentials du serveur priment sur ceux du PC', async function () {
   const box = makeSandbox();
   const h = loadExtension({ config: {}, homedir: box.home, tmpdir: box.tmp });
   const stub = require('./stub-vscode.js');
   try {
-    const asked = [];
-    stub.env.remoteName = 'ssh-remote';
-    stub.workspace.workspaceFolders = [{ uri: { scheme: 'vscode-remote', path: '/home/claude/projet', with(o) { return Object.assign({ scheme: 'vscode-remote' }, o); } } }];
-    stub.workspace.fs.readFile = function (uri) {
-      asked.push(uri.path);
-      return Promise.resolve(Buffer.from(JSON.stringify({ claudeAiOauth: { accessToken: 'sk-ant-remote0000' } })));
-    };
+    box.writeCreds('sk-ant-local000000');
+    const asked = connectToServer(stub, serverCreds('sk-ant-remote0000'));
     const c = await h.ext.__test.readCredentials();
     assert.strictEqual(c.claudeAiOauth.accessToken, 'sk-ant-remote0000');
     assert.deepStrictEqual(asked, ['/home/claude/.claude/.credentials.json']);
+  } finally { h.restore(); box.cleanup(); }
+});
+
+test('sans connexion distante, les credentials du PC sont lus et le serveur jamais interroge', async function () {
+  const box = makeSandbox();
+  const h = loadExtension({ config: {}, homedir: box.home, tmpdir: box.tmp });
+  const stub = require('./stub-vscode.js');
+  try {
+    box.writeCreds('sk-ant-local000000');
+    const asked = [];
+    stub.workspace.fs.readFile = function (uri) { asked.push(uri.path); return Promise.resolve(Buffer.from('{}')); };
+    const c = await h.ext.__test.readCredentials();
+    assert.strictEqual(c.claudeAiOauth.accessToken, 'sk-ant-local000000');
+    assert.deepStrictEqual(asked, []);
+  } finally { h.restore(); box.cleanup(); }
+});
+
+test('en connexion distante, un serveur illisible ne retombe pas sur le compte du PC', async function () {
+  const box = makeSandbox();
+  const h = loadExtension({ config: {}, homedir: box.home, tmpdir: box.tmp });
+  const stub = require('./stub-vscode.js');
+  try {
+    box.writeCreds('sk-ant-local000000');
+    connectToServer(stub, () => Promise.reject(new Error('introuvable')));
+    assert.strictEqual(await h.ext.__test.readCredentials(), null);
+    assert.strictEqual(await h.ext.__test.getToken(), null);
+  } finally { h.restore(); box.cleanup(); }
+});
+
+test('en connexion distante, un jeton expire du serveur n est jamais renouvele par l extension', async function () {
+  const box = makeSandbox();
+  const h = loadExtension({ config: {}, homedir: box.home, tmpdir: box.tmp });
+  const stub = require('./stub-vscode.js');
+  const realFetch = global.fetch;
+  let called = 0;
+  global.fetch = function () { called++; return Promise.reject(new Error('reseau interdit')); };
+  try {
+    connectToServer(stub, serverCreds('sk-ant-remote0000', Date.now() - 1000));
+    assert.strictEqual(await h.ext.__test.getToken(), null);
+    assert.strictEqual(called, 0, 'un renouvellement ferait tourner le refresh token du serveur');
+  } finally { global.fetch = realFetch; h.restore(); box.cleanup(); }
+});
+
+const writeAccountFile = (box, email) => fs.writeFileSync(box.home + '/.claude.json', JSON.stringify({ oauthAccount: { emailAddress: email } }));
+const tooltipText = (stub) => stub.__items.map((i) => i.tooltip && i.tooltip.value).find(Boolean) || '';
+
+test('l adresse du compte du PC se lit dans .claude.json et apparait dans l infobulle', async function () {
+  const box = makeSandbox();
+  const h = loadExtension({ config: { apiFallback: false }, homedir: box.home, tmpdir: box.tmp });
+  const stub = require('./stub-vscode.js');
+  try {
+    box.writeCreds('sk-ant-local000000');
+    writeAccountFile(box, 'local@exemple.fr');
+    h.ext.activate({ subscriptions: [] });
+    assert.strictEqual(await h.ext.__test.readAccountEmail(), 'local@exemple.fr');
+    await h.ext.__test.resolveAccount();
+    h.ext.__test.render();
+    assert.match(tooltipText(stub), /Compte : local@exemple\.fr/);
+  } finally { h.ext.deactivate(); h.restore(); box.cleanup(); }
+});
+
+test('en connexion distante, l adresse affichee est celle du serveur et jamais celle du PC', async function () {
+  const box = makeSandbox();
+  const h = loadExtension({ config: {}, homedir: box.home, tmpdir: box.tmp });
+  const stub = require('./stub-vscode.js');
+  try {
+    writeAccountFile(box, 'local@exemple.fr');
+    const asked = connectToServer(stub, () => Promise.resolve(Buffer.from(JSON.stringify({ oauthAccount: { emailAddress: 'serveur@exemple.fr' } }))));
+    assert.strictEqual(await h.ext.__test.readAccountEmail(), 'serveur@exemple.fr');
+    assert.deepStrictEqual(asked, ['/home/claude/.claude.json']);
+  } finally { h.restore(); box.cleanup(); }
+});
+
+test('sans adresse lisible, l infobulle n invente rien', async function () {
+  const box = makeSandbox();
+  const h = loadExtension({ config: {}, homedir: box.home, tmpdir: box.tmp });
+  const stub = require('./stub-vscode.js');
+  try {
+    assert.strictEqual(await h.ext.__test.readAccountEmail(), null);
+    connectToServer(stub, () => Promise.reject(new Error('introuvable')));
+    assert.strictEqual(await h.ext.__test.readAccountEmail(), null);
   } finally { h.restore(); box.cleanup(); }
 });
 

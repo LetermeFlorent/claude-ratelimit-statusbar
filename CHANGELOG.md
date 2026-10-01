@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.3 - 2026-10-01
+
+- Fixed: a window connected to a server (Remote-SSH, WSL, container) read the credentials of the local machine first, so it showed the local account's limits next to a window that was supposed to show the server's. A window connected to a server now reads the server's credentials only, and a window that is not connected reads the local ones only. If the server's file cannot be read the bars say so instead of showing the other account.
+- Fixed: on a server, an expired token is no longer renewed by the extension, since a renewal that rotates the refresh token would sign Claude Code out on the server. The bars wait for Claude Code to write a fresh token. The local statusline cache is no longer used as a fallback in a window connected to a server, because it belongs to the local account.
+- Added: the tooltip names the signed-in account (`Compte : <email>`), read from `.claude.json` on the local machine, or on the server in a window connected to one. Nothing is shown when the file or the address is missing.
+
 ## 0.6.2 - 2026-09-30
 
 - Fixed: connected to a server (Remote-SSH, WSL, container) the extension runs on the local machine and only looked for the credentials there, so the bars read `no credentials` when Claude Code was signed in on the server. The file is now read from the server as a fallback, at the home directory deduced from the opened folder, or at the path given by `claudeRate.remoteCredentialsPath`.

@@ -9,12 +9,13 @@ const FULL = '$(cs-bar-full)';
 const EMPTY = '$(cs-bar-empty)';
 const GRAY = '#8a8a8a';
 const CRED = path.join(os.homedir(), '.claude', '.credentials.json');
+const CLAUDE_JSON = path.join(os.homedir(), '.claude.json');
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const TOKEN_URL = 'https://console.anthropic.com/v1/oauth/token';
 const API_MIN_INTERVAL = 55000;
 const API_CACHE_PREFIX = 'claude-ratelimit-api-cache';
 
-const mem = { accessToken: null, expiresAt: 0, account: null };
+const mem = { accessToken: null, expiresAt: 0, account: null, email: null };
 
 const STABLE_ID_FIELDS = ['organizationUuid', 'accountUuid', 'account_uuid', 'accountId', 'emailAddress', 'email'];
 
@@ -104,8 +105,31 @@ async function readRemoteCredentials() {
   } catch (_) { return null; }
 }
 
+function onServer() { return !!vscode.env.remoteName; }
+
+function emailFrom(j) {
+  const a = j && j.oauthAccount;
+  return a && typeof a.emailAddress === 'string' ? a.emailAddress : null;
+}
+
+async function readAccountEmail() {
+  if (!onServer()) return emailFrom(readJson(CLAUDE_JSON));
+  const uri = remoteCredentialsUri();
+  if (!uri) return null;
+  const dir = path.posix.dirname(uri.path);
+  for (const p of [path.posix.dirname(dir) + '/.claude.json', dir + '/.claude.json']) {
+    try {
+      const bytes = await vscode.workspace.fs.readFile(uri.with({ path: p }));
+      const email = emailFrom(JSON.parse(Buffer.from(bytes).toString('utf8').replace(/^\uFEFF/, '')));
+      if (email) return email;
+    } catch (_) { }
+  }
+  return null;
+}
+
 async function readCredentials(force) {
-  const fromFile = readJson(CRED) || await readRemoteCredentials();
+  if (onServer()) return await readRemoteCredentials();
+  const fromFile = readJson(CRED);
   if (fromFile) return fromFile;
   const now = Date.now();
   if (!force && keychainMem.value && now - keychainMem.ts < KEYCHAIN_TTL) return keychainMem.value;
@@ -169,7 +193,7 @@ async function getToken() {
   if (mem.accessToken && Date.now() < mem.expiresAt - 60000) return mem.accessToken;
   if (!o || !o.accessToken) return null;
   if (Date.now() < o.expiresAt - 60000) { mem.accessToken = o.accessToken; mem.expiresAt = o.expiresAt; return o.accessToken; }
-  if (o.refreshToken) {
+  if (o.refreshToken && !onServer()) {
     try { const nt = await refreshToken(o.refreshToken); mem.accessToken = nt.accessToken; mem.expiresAt = nt.expiresAt; return nt.accessToken; }
     catch (_) { return await tokenFromFile(o); }
   }
@@ -257,6 +281,8 @@ function purgeLegacyCache() {
 async function resolveAccount() {
   const j = await readCredentials();
   onAccountChanged(accountKey(j));
+  const email = await readAccountEmail();
+  if (email !== mem.email) { mem.email = email; forceRedraw(); }
   purgeLegacyCache();
 }
 
@@ -430,7 +456,7 @@ function drawLine(lbl, barItem, valItem, label, data, w, stale, errColor) {
 
 function setStatus(src, next) {
   const when = (next > Date.now() + 2000) ? new Date(next).toLocaleTimeString() : 'imminent';
-  const key = apiStatus.state + '|' + apiStatus.code + '|' + apiStatus.msg + '|' + src + '|' + when;
+  const key = apiStatus.state + '|' + apiStatus.code + '|' + apiStatus.msg + '|' + src + '|' + when + '|' + mem.email;
   if (key === lastKey) return;
   lastKey = key;
   const srcLabel = src === 'api' ? 'source: API' : (src === 'cache' ? 'source: cache CLI' : 'aucune source');
@@ -443,6 +469,7 @@ function setStatus(src, next) {
   const md = new vscode.MarkdownString(undefined, true);
   md.isTrusted = true;
   md.appendMarkdown('**' + tip + '**\n\n');
+  if (mem.email) md.appendMarkdown('Compte : ' + mem.email + '\n\n');
   md.appendMarkdown(srcLabel + '\n\n');
   md.appendMarkdown('Prochaine actualisation vers ' + when + '\n\n');
   md.appendMarkdown('[$(sync) Forcer l\'actualisation](command:claudeRate.refresh)');
@@ -459,7 +486,7 @@ function render() {
 
   let snap = apiSnap;
   let src = 'api';
-  if (!snap) { snap = csSnapshot(); src = snap ? 'cache' : 'none'; }
+  if (!snap && !onServer()) { snap = csSnapshot(); src = snap ? 'cache' : 'none'; }
   const stale = !snap || (Date.now() - snap.ts > staleMs);
 
   let next = Date.now();
@@ -528,6 +555,8 @@ const __test = {
   unwatchCredentials,
   credentialsChanged,
   readCredentials,
+  readAccountEmail,
+  resolveAccount,
   stableId,
   setFetcher(fn) { fetcher = fn || maybeFetch; },
   setCallUsage(fn) { usageCaller = fn || callUsage; },
