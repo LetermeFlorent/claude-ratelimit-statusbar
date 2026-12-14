@@ -21,4 +21,4 @@ jobs:
         with:
           node-version: 22
       - run: npm test
-      - run: npx --yes @vscode/vsce publish --oidc
+      - run: npx --yes @vscode/vsce publish --oidc --allow-missing-repository
