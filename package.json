@@ -1,9 +1,9 @@
 {
-	"name": "claude-rate-limit-statusbar",
-	"displayName": "Claude Code Rate Limit Status Bar",
+	"name": "claude-limit-statusbar",
+	"displayName": "Claude Code Limit Status Bar",
 	"description": "Unofficial status bar display of your Claude usage limits (5-hour and 7-day windows) as real coloured progress bars, with time left before each reset.",
-  "version": "0.6.3",
-	"publisher": "dreykaoas",
+  "version": "0.6.4",
+	"publisher": "dreyka-oas",
 	"author": {
 		"name": "Dreyka Oas"
 	},

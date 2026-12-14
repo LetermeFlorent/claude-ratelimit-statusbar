@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.4 - 2026-12-14
+
+- Changed: published by Dreyka Oas as `claude-limit-statusbar`, displayed as Claude Code Limit Status Bar. It replaces the former Claude Code Rate Limit Status Bar, which has to be installed again under the new name.
+
 ## 0.6.3 - 2026-10-01
 
 - Fixed: a window connected to a server (Remote-SSH, WSL, container) read the credentials of the local machine first, so it showed the local account's limits next to a window that was supposed to show the server's. A window connected to a server now reads the server's credentials only, and a window that is not connected reads the local ones only. If the server's file cannot be read the bars say so instead of showing the other account.

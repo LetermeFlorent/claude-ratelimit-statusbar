@@ -1,4 +1,4 @@
-# Claude Code Rate Limit Status Bar
+# Claude Code Limit Status Bar
 
 Know how much Claude you have left before you hit the wall. Your 5-hour and 7-day usage windows, as real coloured progress bars in the VS Code status bar, with the countdown to each reset.
 
